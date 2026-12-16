@@ -14,8 +14,9 @@ echo "== sim tests"
 echo "== autoplay balance (informational)"
 "$GODOT" --headless --path . --debug --script res://tests/test_autoplay.gd < /dev/null 2>&1 | tee /tmp/tribes-autoplay.log
 
-echo "== game boot (2 s)"
-"$GODOT" --headless --path . --debug --quit-after 120 < /dev/null > /tmp/tribes-boot.log 2>&1
+echo "== scene playthrough (all views, two full runs)"
+"$GODOT" --headless --path . --debug --script res://tests/test_scene.gd < /dev/null > /tmp/tribes-boot.log 2>&1
+grep -q "scene run 2 ended" /tmp/tribes-boot.log || { echo "scene playthrough did not finish"; status=1; }
 
 # --debug is what makes Godot print GDScript warnings on the command line.
 if grep -E "ERROR|WARNING" -A2 /tmp/tribes-test.log /tmp/tribes-autoplay.log /tmp/tribes-boot.log; then
