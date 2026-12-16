@@ -14,310 +14,525 @@ func check(cond: bool, what: String) -> void:
 
 
 func _initialize() -> void:
-	test_phase_cycle()
-	test_building_cost_and_effects()
-	test_building_rules()
-	test_outpost_range_and_cost()
+	test_phase_flow_and_founding_schedule()
+	test_actions_limit_and_end_spring()
+	test_build_rules()
+	test_upgrade_rules()
+	test_outpost_slot_is_one()
+	test_link_graph_foundability()
+	test_map_connectivity_many_seeds()
+	test_pillar_breakdown_sums()
+	test_card_per_keyword()
+	test_card_per_site_and_site_mult()
+	test_card_weight_and_growth_stats()
+	test_unknown_stat_recorded()
+	test_unlock_card_gates_building()
 	test_offer_rules()
-	test_winter_starvation()
-	test_threat_win_and_loss()
-	test_win_after_final_year()
-	test_unknown_stat_rejected()
+	test_offer_reasons()
+	test_hybrid_epic_gating()
+	test_giants_ruins_myth_gate()
+	test_bonus_pick_after_major()
+	test_winter_weights_and_pop_loss()
+	test_winter_pass_costs_nothing()
+	test_lose_final_winter()
+	test_lose_at_zero_population()
+	test_win_after_final()
+	test_growth_report_adds_up()
+	test_people_name_and_timeline()
 	test_content_valid()
-	test_per_tag_and_names()
-	test_food_cap_and_spoilage()
-	test_upkeep_crowding()
-	test_growth_follows_food()
-	test_threat_loot_and_loss_costs()
-	test_starvation_tracked()
 	print("test_game: %d failure(s)" % failures)
 	quit(failures)
 
 
-func _to_autumn(g: Game) -> void:
-	g.step(Data.GROWTH_SECONDS + 1.0)
+# --- Helpers ---
 
-
-func test_phase_cycle() -> void:
-	var g := Game.new(1)
-	check(g.phase == Game.Phase.GROWTH and g.year == 1, "starts in year 1 growth")
-	var food0 := g.food
-	g.step(10.0)
-	check(g.food > food0 and g.phase_progress > 0.0, "growth accrues food")
-	_to_autumn(g)
-	check(g.phase == Game.Phase.AUTUMN and g.offers.size() == 3, "autumn after growth with 3 offers")
-	g.step(100.0)
-	check(g.phase == Game.Phase.AUTUMN, "autumn waits for a choice")
-	g.choose_offer(0)
-	check(g.phase == Game.Phase.WINTER and g.winter_report["year"] == 1, "choice starts winter with a report")
-	g.step(Data.WINTER_SECONDS + 1.0)
-	check(g.phase == Game.Phase.GROWTH and g.year == 2, "winter ends into next year")
-
-
-func test_building_cost_and_effects() -> void:
-	var g := Game.new(1)
-	var m0 := g.materials
-	var might0 := g.might()
-	check(g.build("war_camp", 0), "war camp can be built")
-	check(is_equal_approx(g.materials, m0 - 25.0), "war camp costs 25 materials")
-	check(is_equal_approx(g.might() - might0, 6.0), "war camp adds 6 might")
-	check(g.housing == Data.HOUSING_BASE + 2, "war camp adds 2 housing")
-	check(g.tags.get("war", 0) == 1 and g.traditions.get("Raiders", 0) == 1, "building adds tags and tradition")
-	check(not g.build("war_camp", 0), "cannot build twice in one settlement")
-
-
-func test_building_rules() -> void:
-	var g := Game.new(1)
-	g.materials = 500.0
-	check(not g.can_build("horse_corral", 0), "locked building not buildable")
-	check(not g.can_build("granary", 0), "requires_tags blocks granary without fields")
-	g.build("fields", 0)
-	check(g.can_build("granary", 0), "granary buildable after fields")
-	g.chosen_cards.append("masons_guild")
-	g._recalc()
-	check(g.can_build("stone_hall", 0), "card unlocks stone hall")
-	check(g.building_cost("stone_hall") < 40.0, "build_cost_mult lowers cost")
-	g.materials = 0.0
-	check(not g.can_build("palisade", 0), "cannot build without materials")
-	g.materials = 500.0
-	_to_autumn(g)
-	check(not g.can_build("palisade", 0), "cannot build outside growth")
-
-
-func test_outpost_range_and_cost() -> void:
-	var g := Game.new(3)
-	g.materials = 1000.0
-	var near := -1
-	var far := -1
-	for i in g.map.sites.size():
-		if g.site_in_range(i):
-			near = i if near < 0 else near
-		else:
-			far = i if far < 0 else far
-	check(near >= 0, "some site is in range of the capital")
-	if far >= 0:
-		check(not g.can_found_outpost(far), "site out of range rejected")
-	var c0 := g.outpost_cost()
-	var m0 := g.materials
-	check(g.found_outpost(near), "outpost founded")
-	check(is_equal_approx(m0 - g.materials, c0), "outpost charged its cost")
-	check(g.outpost_cost() > c0, "outpost cost rises")
-	check(not g.can_found_outpost(near), "claimed site cannot be claimed again")
-	check(g.settlements.size() == 2 and g.settlements[1]["site"] == near, "outpost settlement recorded")
-	g.materials = 0.0
-	var other := -1
-	for i in g.map.sites.size():
-		if not g.map.sites[i]["claimed"] and g.site_in_range(i):
-			other = i
-	if other >= 0:
-		check(not g.can_found_outpost(other), "no outpost without materials")
-
-
-func test_offer_rules() -> void:
-	var failed := false
-	for seed_value in 30:
-		var g := Game.new(seed_value)
-		g.chosen_cards.append_array(["fast_raids", "war_drums"] as Array[String])
-		g.year = 3
-		g._recalc()
-		_to_autumn(g)
-		var seen: Dictionary = {}
-		var fresh := false
-		for cid in g.offers:
-			seen[cid] = true
-			if cid in g.chosen_cards or Data.CARDS[cid]["rarity"] == "doctrine":
-				failed = true
-			if g.traditions.get(Data.CARDS[cid]["tradition"], 0) == 0:
-				fresh = true
-		if seen.size() != 3 or not fresh:
-			failed = true
-	check(not failed, "offers: 3 distinct, none chosen, no early doctrine, one new tradition")
-	var doctrine_seen := false
-	for seed_value in 60:
-		var g := Game.new(seed_value)
-		g.year = 8
-		_to_autumn(g)
-		for cid in g.offers:
-			if Data.CARDS[cid]["rarity"] == "doctrine":
-				doctrine_seen = true
-	check(doctrine_seen, "doctrines can appear after year 4")
-
-
-func test_winter_starvation() -> void:
-	var g := Game.new(1)
-	_to_autumn(g)
-	g.population = 10.0
-	g.food = 0.0
-	g.choose_offer(0)
-	check(g.winter_report["starved"] > 0 and g.population < 10.0, "no food starves people")
-	check(g.food == 0.0, "food floors at zero")
-	var h := Game.new(1)
-	_to_autumn(h)
-	h.population = 10.0
-	h.food = 1000.0
-	h.choose_offer(0)
-	check(h.winter_report["starved"] == 0 and is_equal_approx(h.population, 10.0), "enough food, nobody starves")
-	check(h.food < 1000.0, "winter eats food")
-
-
-func _to_threat_year(tid: String) -> Game:
-	var g := Game.new(1)
-	for y in Data.THREAT_SCHEDULE:
-		if Data.THREAT_SCHEDULE[y] == tid:
-			g.year = y
-	_to_autumn(g)
-	g.offers = ["seed_corn"] as Array[String]  # neutral card, no combat stats
-	g.food = 1000.0
-	g.population = 20.0
+func _spring(seed_value := 1) -> Game:
+	var g := Game.new(seed_value)
+	g.found(g.foundable_sites()[0])
 	return g
 
 
-func test_threat_win_and_loss() -> void:
-	var g := _to_threat_year("wolves")
-	g.chosen_cards.append_array(["plunder_rights", "war_drums"] as Array[String])
-	g._recalc()
-	g.materials = 0.0
+## Plays one full year doing nothing special, from SPRING to the next SPRING (or end).
+func _next_year(g: Game) -> void:
+	g.end_spring()
 	g.choose_offer(0)
-	check(g.winter_report["threat_id"] == "wolves" and g.winter_report["won_fight"], "strong tribe beats wolves")
-	check(g.winter_report["loot"] > 0.0 and g.materials > 0.0, "win pays loot")
-	var l := _to_threat_year("wolves")
-	var before := l.population
-	l.choose_offer(0)
-	check(not l.winter_report["won_fight"] and l.population < before, "weak tribe loses people to wolves")
-	check(l.phase == Game.Phase.WINTER, "losing a mid-run fight is not fatal")
-	var o := _to_threat_year("raiders")
-	o.choose_offer(0)
-	check(o.winter_report["threat_id"] == "raiders", "raiders arrive on schedule")
+	if not g.bonus_offers.is_empty():
+		g.choose_bonus(0)
+	g.continue_year()
+	if g.phase == Game.Phase.FOUNDING:
+		g.found(g.foundable_sites()[0])
 
 
-func test_win_after_final_year() -> void:
-	var g := Game.new(1)
-	g.year = Data.YEARS
-	_to_autumn(g)
-	g.offers = ["seed_corn"] as Array[String]  # neutral card
-	g.food = 100000.0
-	g.population = 140.0
-	for cid: String in Data.CARDS:
-		if Data.CARDS[cid]["tradition"] in ["Raiders", "Builders"] and Data.CARDS[cid]["rarity"] != "doctrine":
-			g.chosen_cards.append(cid)
-	g.settlements[0]["buildings"].append_array(["war_camp", "palisade", "quarry"] as Array[String])
-	g._recalc()
+func _to_year(g: Game, y: int) -> void:
+	g.population = 9999
+	while g.year < y:
+		_next_year(g)
+
+
+## Puts the game in AUTUMN of the given year with chosen card ids granted.
+func _autumn_of(y: int, cards: Array[String] = [], seed_value := 1) -> Game:
+	var g := _spring(seed_value)
+	_to_year(g, y)
+	g.cards.append_array(cards)
+	g.end_spring()
+	return g
+
+
+func _give(g: Game, building: String, settlement := 0, level := 1) -> void:
+	g.settlements[settlement]["slots"].append({"building": building, "level": level})
+
+
+func _site_index(g: Game, kind: String) -> int:
+	for i in g.map.sites.size():
+		if g.map.sites[i]["kind"] == kind:
+			return i
+	return -1
+
+
+# --- Tests ---
+
+func test_phase_flow_and_founding_schedule() -> void:
+	var g := Game.new(3)
+	check(g.phase == Game.Phase.FOUNDING and g.year == 1, "run starts in FOUNDING in year 1")
+	check(not g.found(-5) and g.phase == Game.Phase.FOUNDING, "founding an invalid site is refused")
+	g.found(g.foundable_sites()[0])
+	check(g.phase == Game.Phase.SPRING and g.settlements.size() == 2, "founding leads to SPRING with an outpost")
+	check(g.actions_left == Data.ACTIONS_PER_SPRING, "spring starts with full actions")
+	g.population = 9999
+	var founding_years: Array[int] = [1]
+	while g.phase != Game.Phase.WON and g.phase != Game.Phase.LOST:
+		g.end_spring()
+		check(g.phase == Game.Phase.AUTUMN and g.offers.size() == 3, "autumn has 3 offers")
+		g.choose_offer(0)
+		check(g.phase == Game.Phase.WINTER, "choosing a card resolves winter")
+		if not g.bonus_offers.is_empty():
+			check(not g.continue_year(), "continue is refused while a bonus pick is pending")
+			g.choose_bonus(0)
+		g.population = 9999
+		g.continue_year()
+		if g.phase == Game.Phase.FOUNDING:
+			founding_years.append(g.year)
+			g.found(g.foundable_sites()[0])
+	check(founding_years == [1, 4, 7, 10], "foundings happen in years 1, 4, 7, 10 (got %s)" % [founding_years])
+	check(g.settlements.size() == 5, "four outposts by the end")
+	check(g.phase == Game.Phase.WON or g.phase == Game.Phase.LOST, "the run ends in WON or LOST after year 12")
+	check(g.bad_stats.is_empty(), "a full run asks for no unknown stats")
+
+
+func test_actions_limit_and_end_spring() -> void:
+	var g := _spring()
+	check(g.build("granary", 0) and g.build("barracks", 0) and g.build("temple", 0), "three actions spend")
+	check(g.actions_left == 0, "actions_left reaches 0")
+	check(not g.build("smithy", 0), "no fourth action")
+	check(g.phase == Game.Phase.SPRING, "spring does not auto-advance at 0 actions")
+	check(g.end_spring() and g.phase == Game.Phase.AUTUMN, "end_spring moves to autumn")
+	check(not g.build("smithy", 0), "no building in autumn")
+	var h := _spring()
+	check(h.end_spring() and h.phase == Game.Phase.AUTUMN, "end_spring works with actions unspent")
+
+
+func test_build_rules() -> void:
+	var g := _spring()
+	check(g.build("granary", 0), "build granary in capital")
+	check(not g.build("granary", 0), "one of each building per settlement")
+	check("granary" not in g.buildable(0), "built building leaves the list")
+	check(not g.build("quarry", 0), "site-only building is refused in the capital")
+	check(not g.build("bronze_foundry", 0), "locked building is refused")
+	check(not g.build("granary", 9), "bad settlement index is refused")
+	var h := _spring()
+	h.actions_left = 99
+	var built := 0
+	for id in h.buildable(0):
+		if h.build(id, 0):
+			built += 1
+	check(built == Data.CAPITAL_SLOTS and h.buildable(0).is_empty(), "capital holds exactly %d buildings" % Data.CAPITAL_SLOTS)
+
+
+func test_upgrade_rules() -> void:
+	var g := _spring()
+	g.build("granary", 0)
+	check(g.can_upgrade(0, 0), "level 1 can upgrade")
+	check(g.upgrade(0, 0) and g.upgrade(0, 0), "two upgrades")
+	check(g.settlements[0]["slots"][0]["level"] == 3 and not g.can_upgrade(0, 0), "level caps at III")
+	check(g.actions_left == 0, "build plus two upgrades used 3 actions")
+	check(not g.can_upgrade(0, 5), "bad slot cannot upgrade")
+
+
+func test_outpost_slot_is_one() -> void:
+	var g := _spring()
+	var kind: String = g.map.sites[g.settlements[1]["site"]]["kind"]
+	var options := g.buildable(1)
+	check(not options.is_empty(), "outpost on %s offers buildings" % kind)
+	for id in options:
+		check(kind in Data.BUILDINGS[id]["where"], "%s fits %s" % [id, kind])
+	g.build(options[0], 1)
+	check(g.buildable(1).is_empty() and g.slot_capacity(1) == 1, "an outpost has one slot")
+
+
+func test_link_graph_foundability() -> void:
+	var g := Game.new(5)
+	var first := g.foundable_sites()
+	check(first.size() == 4 and first == g.map.capital_links, "only ring 1 is foundable at the start")
+	for i in first:
+		check(g.map.sites[i]["ring"] == 1, "capital links reach ring 1 only")
+	var ring2 := -1
+	for i in g.map.sites.size():
+		if g.map.sites[i]["ring"] == 2:
+			ring2 = i
+			break
+	check(ring2 not in first, "ring 2 is not foundable before a link is held")
+	var linked: int = g.map.sites[ring2]["neighbors"][0]
+	g.map.sites[linked]["claimed"] = true
+	check(ring2 in g.foundable_sites(), "a site linked to a claimed site becomes foundable")
+	check(linked not in g.foundable_sites(), "claimed sites are not foundable")
+
+
+func test_map_connectivity_many_seeds() -> void:
+	for s in 60:
+		var m := Game.RegionMap.new(s)
+		check(m.reachable_from_capital().size() == m.sites.size(), "seed %d: every site reachable from the capital" % s)
+		var rings := {1: 0, 2: 0, 3: 0}
+		var wonders := {}
+		for site in m.sites:
+			rings[site["ring"]] += 1
+			if site["ring"] == 3:
+				check(not wonders.has(site["kind"]), "seed %d: wonders are unique" % s)
+				wonders[site["kind"]] = true
+			check(m.terrain_at(site["cell"]) != Game.RegionMap.Terrain.WATER, "seed %d: sites sit on land" % s)
+		check(rings == {1: 4, 2: 6, 3: 3}, "seed %d: ring sizes 4/6/3" % s)
+		for site in m.sites:
+			check(m.in_bounds(site["cell"]), "seed %d: site in bounds" % s)
+
+
+func test_pillar_breakdown_sums() -> void:
+	var g := _spring()
+	_give(g, "smithy")
+	g.cards.append_array(["flint_knappers", "stored_grain"] as Array[String])
+	for p in Data.PILLARS:
+		var total := 0.0
+		for part in g.pillar_breakdown(p):
+			total += part["amount"]
+		check(absf(total - g.pillar(p)) < 0.001, "%s breakdown sums to the pillar" % p)
+	check(g.pillar("might") >= 1.0, "capital gives a base of 1 to each pillar")
+
+
+func _force_outpost(g: Game, kind: String) -> void:
+	var i := _site_index(g, kind)
+	g.map.sites[i]["claimed"] = true
+	g.settlements.append({"kind": "outpost", "site": i, "cell": g.map.sites[i]["cell"], "slots": [] as Array[Dictionary]})
+
+
+func test_card_per_keyword() -> void:
+	var g := _spring()
+	_give(g, "stonecutters", 0, 2)
+	_give(g, "megalith", 0, 1)
+	var before := g.pillar("craft")
+	g.cards.append("flint_knappers")
+	check(absf(g.pillar("craft") - before - 3.0) < 0.001, "per_keyword counts building levels (2 + 1 = +3 Craft)")
+	check(g.keyword_count("Stone") == 2 and g.keyword_members("Stone").size() == 2, "keyword_count counts buildings")
+	check(g.keyword_levels("Stone") == 3, "keyword_levels sums levels")
+
+
+func test_card_per_site_and_site_mult() -> void:
+	var g := _spring()
+	_force_outpost(g, "iron_hills")
+	_force_outpost(g, "river")
+	var craft := g.pillar("craft")
+	var plenty := g.pillar("plenty")
+	g.cards.append("hill_prospectors")
+	check(absf(g.pillar("craft") - craft - 3.0) < 0.001, "site_mult doubles Iron Hills output (+3)")
+	g.cards.append("river_blessing")
+	check(g.pillar("plenty") - plenty >= 2.0 - 0.001, "per_site adds per held river outpost")
+	var found_mult := false
+	for part in g.pillar_breakdown("craft"):
+		found_mult = found_mult or (part["source"] == "Iron Hills" and absf(part["amount"] - 6.0) < 0.001)
+	check(found_mult, "breakdown shows the doubled site amount")
+
+
+func test_card_weight_and_growth_stats() -> void:
+	var g := _spring()
+	var base := g.winter_weights("hungry")
+	g.cards.append("stored_grain")
+	var after := g.winter_weights("hungry")
+	check(after["plenty"] == base["plenty"] + 1.0 and after["might"] == base["might"], "weight_plenty_in_hungry changes only that pillar and winter")
+	check(g.winter_weights("mild")["plenty"] == 1.0, "winter-specific weight does not leak into other winters")
+	g.cards.append("elders_counsel")
+	check(absf(g.winter_weights("mild")["faith"] - 1.5) < 0.001, "weight_<pillar> applies to every winter")
+	var h := _spring()
+	_give(h, "temple", 0, 3)
+	_give(h, "oracle", 0, 3)
+	var plain := _faith_growth(h)
+	h.cards.append("pilgrim_roads")
+	check(_faith_growth(h) >= plain * 2 - 1, "growth_faith doubles pilgrims (%d -> %d)" % [plain, _faith_growth(h)])
+
+
+func _faith_growth(g: Game) -> int:
+	for part in g._growth()["parts"]:
+		if part["pillar"] == "faith":
+			return part["amount"]
+	return 0
+
+
+func test_unknown_stat_recorded() -> void:
+	var g := _spring()
+	check(g.stat("bogus_stat") == 0.0 and "bogus_stat" in g.bad_stats, "unknown stats are recorded, not fatal")
+
+
+func test_unlock_card_gates_building() -> void:
+	var g := _spring()
+	check("bronze_foundry" not in g.buildable(0), "bronze foundry is locked at the start")
+	g.cards.append("bronze_working")
+	check("bronze_foundry" in g.buildable(0), "its card unlocks it")
+
+
+func test_offer_rules() -> void:
+	for s in 25:
+		var g := _autumn_of(3 + s % 6, [], s)
+		check(g.offers.size() == 3 and g.offer_reasons.size() == 3, "seed %d: three offers with reasons" % s)
+		var uniq := {}
+		var top := g.dominant_pillars()[0]
+		var off_top := false
+		for id in g.offers:
+			uniq[id] = true
+			off_top = off_top or Data.CARDS[id]["pillar"] != top
+			check(g.requirements_met(Data.CARDS[id].get("requires", {})), "offered %s meets its requirements" % id)
+		check(uniq.size() == 3, "offers are distinct")
+		check(off_top, "at least one offer is outside the strongest pillar")
+	var h := _autumn_of(3, ["flint_knappers"])
+	var n := h.cards.size()
+	check("flint_knappers" not in h.offers, "owned cards are not offered again")
+	h.choose_offer(0)
+	check(h.cards.size() == n + 1, "choosing adds the card")
+
+
+func test_offer_reasons() -> void:
+	var g := _spring()
+	_give(g, "stonecutters")
+	check(g.offer_reason("flint_knappers") == "you own 1 Stone building", "keyword reason: %s" % g.offer_reason("flint_knappers"))
+	_force_outpost(g, "river")
+	check(g.offer_reason("river_blessing") == "you hold Silver River", "site reason")
+	_give(g, "barracks", 0, 3)
+	check(g.offer_reason("war_dances") == "Might is your strongest pillar", "top pillar reason: %s" % g.offer_reason("war_dances"))
+	check(g.offer_reason("first_tools") == "a new path", "off-pillar reason")
+
+
+func test_hybrid_epic_gating() -> void:
+	var g := _spring()
+	check("jewelled_warbands" not in g._pool(false), "epic is not offered without both pillars")
+	for s in 40:
+		var h := _autumn_of(2 + s % 8, [], s)
+		check("jewelled_warbands" not in h.offers and "harvest_gods" not in h.offers, "seed %d: ungated epics never appear" % s)
+	_give(g, "barracks", 0, 3)
+	_give(g, "herd_pens", 0, 3)
+	_give(g, "smithy", 0, 3)
+	_give(g, "stonecutters", 0, 3)
+	check(g.requirements_met(Data.CARDS["jewelled_warbands"]["requires"]), "Might 8 and Craft 8 unlock Jewelled Warbands")
+	check("jewelled_warbands" in g._pool(false), "now it is in the offer pool")
+	check(g.offer_reason("jewelled_warbands") == "you hold Might and Craft", "epic reason names both pillars")
+	var seen := 0
+	for s in 30:
+		g.rng.seed = s
+		g.end_spring()
+		if "jewelled_warbands" in g.offers:
+			seen += 1
+		g.phase = Game.Phase.SPRING
+	check(seen >= 8, "an eligible epic is offered often (%d/30)" % seen)
+
+
+func test_giants_ruins_myth_gate() -> void:
+	var g := _spring()
+	check("giants_foundations" not in g._pool(false), "myth card needs the Giants' Ruins")
+	_force_outpost(g, "giants_ruins")
+	check("giants_foundations" in g._pool(false), "holding the Giants' Ruins unlocks it")
+	check(g.offer_reason("giants_foundations") == "you hold Giants' Ruins", "myth reason")
+	_give(g, "stonecutters", 0, 2)
+	var might := g.pillar("might")
+	g.cards.append("giants_foundations")
+	check(absf(g.pillar("might") - might - 4.0 - 3.0) < 0.001, "Stone gives +2 Might per level and the ruins double (+4 +3)")
+
+
+func _strong(g: Game) -> void:
+	_give(g, "barracks", 0, 3)
+	_give(g, "herd_pens", 0, 3)
+	_give(g, "smithy", 0, 3)
+	_give(g, "temple", 0, 3)
+
+
+func test_bonus_pick_after_major() -> void:
+	var g := _spring()
+	_to_year(g, 3)
+	_strong(g)
+	g.end_spring()
 	g.choose_offer(0)
-	check(g.phase == Game.Phase.WINTER, "final fight won, winter still shown")
-	g.step(Data.WINTER_SECONDS + 1.0)
-	check(g.phase == Game.Phase.WON, "surviving the final year wins")
-	var l := Game.new(1)
-	l.year = Data.YEARS
-	_to_autumn(l)
-	l.food = 1000.0
-	l.choose_offer(0)
-	check(l.phase == Game.Phase.LOST, "losing the final war band loses the run")
-	var d := Game.new(1)
-	_to_autumn(d)
-	d.food = 0.0
-	d.population = 1.2
-	d.choose_offer(0)
-	check(d.phase == Game.Phase.LOST, "population dying out loses the run")
+	check(g.winter_report["passed"] and g.winter_report["winter_id"] == "wolves", "year 3 is the wolves and a strong tribe passes")
+	check(g.bonus_offers.size() == 3, "passing a major winter offers a bonus pick")
+	for id in g.bonus_offers:
+		check(Data.CARDS[id]["rarity"] != "common", "bonus cards are rare or better")
+	var n := g.cards.size()
+	check(g.choose_bonus(1) and g.cards.size() == n + 1 and g.bonus_offers.is_empty(), "choose_bonus adds a card")
+	check(g.continue_year() and g.phase == Game.Phase.FOUNDING and g.year == 4, "then year 4 begins with a founding")
+	var f := _autumn_of(3)
+	f.choose_offer(0)
+	check(not f.winter_report["passed"] and f.bonus_offers.is_empty(), "failing a major winter gives no bonus")
+	var m := _autumn_of(2)
+	m.choose_offer(0)
+	check(m.bonus_offers.is_empty(), "minor winters give no bonus")
 
 
-func test_unknown_stat_rejected() -> void:
-	var g := Game.new(1)
-	check(g.stat("no_such_stat") == 0.0 and g.bad_stats.size() == 1, "unknown stat is recorded")
-	var g2 := Game.new(1)
-	g2.stat("might")
-	g2.stat("yield_steppe")
-	check(g2.bad_stats.is_empty(), "known stats are accepted")
+func test_winter_weights_and_pop_loss() -> void:
+	var g := _autumn_of(3)
+	var before := g.population
+	g.choose_offer(0)
+	var r: Dictionary = g.winter_report
+	check(r["weights"]["might"] == 2.0 and r["weights"]["craft"] == 0.5, "wolves favour Might and oppose Craft")
+	var sum := 0.0
+	for p in Data.PILLARS:
+		sum += r["contributions"][p]
+	check(absf(sum - r["score"]) < 0.001, "contributions add up to the score")
+	check(not r["passed"] and r["pop_lost"] == ceili((r["needed"] - r["score"]) * Data.LOSS_PER_POINT), "loss is the shortfall scaled")
+	check(g.population == before - r["pop_lost"], "population drops by pop_lost")
+	check(r["name"] == Data.WINTERS["wolves"]["name"] and r["year"] == 3, "report names the winter")
+
+
+func test_winter_pass_costs_nothing() -> void:
+	var g := _autumn_of(1)
+	var before := g.population
+	g.choose_offer(0)
+	check(g.winter_report["passed"] and g.winter_report["pop_lost"] == 0 and g.population == before, "an easy winter passes for free")
+
+
+func test_lose_final_winter() -> void:
+	var g := _autumn_of(12)
+	g.choose_offer(0)
+	check(not g.winter_report["passed"] and g.winter_report["winter_id"] == "long_night", "do-nothing fails the Long Night")
+	check(g.population > 0 and g.continue_year() and g.phase == Game.Phase.LOST, "failing the final threat loses even with people left")
+
+
+func test_lose_at_zero_population() -> void:
+	var g := _autumn_of(3)
+	g.population = 1
+	g.choose_offer(0)
+	check(g.population == 0 and g.phase == Game.Phase.WINTER, "winter report shows before the end")
+	g.continue_year()
+	check(g.phase == Game.Phase.LOST, "population 0 loses")
+
+
+func test_win_after_final() -> void:
+	var g := _autumn_of(12)
+	for b in ["temple", "oracle", "megalith", "smithy", "bronze_foundry", "stonecutters"]:
+		_give(g, b, 0, 3)
+	g.choose_offer(0)
+	check(g.winter_report["passed"], "a stacked tribe passes the final winter (%.1f vs %.1f)" % [g.winter_report["score"], g.winter_report["needed"]])
+	g.continue_year()
+	check(g.phase == Game.Phase.WON, "passing year 12 wins")
+
+
+func test_growth_report_adds_up() -> void:
+	var g := _spring()
+	_strong(g)
+	var rep := g._growth()
+	var sum := 0
+	for part in rep["parts"]:
+		sum += part["amount"]
+		check(part["text"] != "", "each growth part has text")
+	check(sum == rep["total"] and rep["total"] >= 2, "growth parts add up to the total (%d)" % rep["total"])
+	var first := Game.new(2)
+	first.found(first.foundable_sites()[0])
+	check(first.growth_report.has("total") and first.population == Data.START_POP + first.growth_report["total"], "entering spring applies growth once")
+
+
+func test_people_name_and_timeline() -> void:
+	var g := Game.new(4)
+	check(g.people_name().ends_with("of the First Camp"), "no outposts: first camp")
+	g.found(g.foundable_sites()[0])
+	_give(g, "barracks", 0, 3)
+	_give(g, "herd_pens", 0, 3)
+	_give(g, "smithy", 0, 3)
+	_give(g, "stonecutters", 0, 3)
+	check(g.people_name().begins_with("Bronze Smiths of "), "might and craft make Bronze Smiths: %s" % g.people_name())
+	_force_outpost(g, "gold_seam")
+	check(g.people_name().ends_with("the Gold Seam"), "the highest ring held names the place")
+	var t := g.timeline()
+	var majors: Array[int] = []
+	var foundings: Array[int] = []
+	for e in t:
+		if e["major"]:
+			majors.append(e["year"])
+		if e["founding_after"]:
+			foundings.append(e["year"])
+	check(t.size() == 12 and majors == [3, 6, 9, 12] and foundings == [3, 6, 9], "timeline: majors 3/6/9/12, foundings after 3/6/9")
+	check(g.next_founding_year() == 4, "next founding after year 1 is year 4")
 
 
 func test_content_valid() -> void:
-	var bad := ""
-	var sources: Array[Dictionary] = []
-	for k in Data.BUILDINGS:
-		sources.append(Data.BUILDINGS[k])
-	for k in Data.CARDS:
-		sources.append(Data.CARDS[k])
-	for src in sources:
-		if not Data.TRADITIONS.has(src["tradition"]):
-			bad = "tradition " + str(src["tradition"])
-		for e: Dictionary in src["effects"]:
-			if not Data.is_known_stat(e["stat"]):
-				bad = "stat " + str(e["stat"])
-			if e["stat"] == "unlock" and not Data.BUILDINGS.has(e["building"]):
-				bad = "unlock " + str(e["building"])
-	for y in Data.THREAT_SCHEDULE:
-		if not Data.THREATS.has(Data.THREAT_SCHEDULE[y]):
-			bad = "threat " + str(y)
-	check(bad == "", "content references valid stats, traditions, buildings, threats: " + bad)
-	var g := Game.new(5)
-	check(g.map.sites.size() >= 8 and g.map.sites.size() <= 12, "map has 8 to 12 sites")
-
-
-func test_per_tag_and_names() -> void:
-	var g := Game.new(1)
-	check(g.people_name().contains("Foragers") and g.lifestyle() == "foragers", "starts as foragers")
-	g.chosen_cards.append_array(["horse_breaking", "hit_and_run", "tamed_mares"] as Array[String])
-	g._recalc()
-	check(is_equal_approx(g.stat("might"), 1.0 + 2.0 * 2.0), "per_tag scales with tag count")
-	check(g.people_name().begins_with("the Horse Lords of the") and g.lifestyle() == "nomadic", "herder names and lifestyle")
-	g.chosen_cards.append_array(["seed_corn", "ploughs", "grain_stores", "village_elders"] as Array[String])
-	g._recalc()
-	check(g.lifestyle() == "settled", "farmers outweigh herders: settled")
-
-
-func test_food_cap_and_spoilage() -> void:
-	var g := Game.new(1)
-	var base := g.food_cap()
-	check(is_equal_approx(base, Data.FOOD_CAP_BASE), "base food cap")
-	g.chosen_cards.append("grain_stores")
-	g._recalc()
-	check(is_equal_approx(g.food_cap(), base + Data.FOOD_CAP_PER_STORAGE), "storage tag raises the food cap")
-	g.food = g.food_cap()
-	g.step(20.0)
-	check(g.food <= g.food_cap() + 0.001, "food above the cap spoils")
-
-
-func test_upkeep_crowding() -> void:
-	var g := Game.new(1)
-	g.population = 10.0
-	var per_head_small := g.food_upkeep() / 10.0
-	g.population = 30.0
-	check(g.food_upkeep() / 30.0 > per_head_small * 1.5, "bigger tribes eat more per head")
-
-
-func test_growth_follows_food() -> void:
-	var fed := Game.new(1)
-	var hungry := Game.new(1)
-	for g in [fed, hungry]:
-		g.housing = 40
-		g.population = 10.0
-	fed.food = fed.food_cap()
-	hungry.food = 0.0
-	fed.step(10.0)
-	hungry.step(10.0)
-	check(fed.population - 10.0 > 3.0 * (hungry.population - 10.0), "growth is far slower when stores cannot cover winter")
-
-
-func test_threat_loot_and_loss_costs() -> void:
-	var w := _to_threat_year("raiders")
-	w.population = 20.0
-	w.chosen_cards.append_array(["war_drums", "hit_and_run"] as Array[String])
-	w.settlements[0]["buildings"].append_array(["war_camp", "palisade"] as Array[String])
-	w._recalc()
-	w.materials = 0.0
-	w.food = 200.0
-	w.choose_offer(0)
-	check(w.winter_report["won_fight"] and w.materials >= Data.THREATS["raiders"]["loot"]["materials"], "winning pays the threat's own loot")
-	var l := _to_threat_year("raiders")
-	l.food = 200.0
-	var needed := l.food_upkeep()
-	l.choose_offer(0)
-	var expected := (200.0 - needed) * (1.0 - Data.THREATS["raiders"]["loss_food"])
-	check(not l.winter_report["won_fight"] and absf(l.food - expected) < 1.0, "losing a fight plunders the food stores")
-
-
-func test_starvation_tracked() -> void:
-	var g := _to_threat_year("wolves")
-	g.year = 1
-	g.food = 0.0
-	g.choose_offer(0)
-	check(g.starved_total > 0 and g.starved_total == g.winter_report["starved"], "starved_total counts famine deaths")
+	var kw := Data.KEYWORDS
+	var rarity := {"common": 0, "rare": 0, "epic": 0}
+	var re := RegEx.create_from_string("\\[kw\\](.*?)\\[/kw\\]")
+	for id in Data.CARDS:
+		var c: Dictionary = Data.CARDS[id]
+		rarity[c["rarity"]] += 1
+		check(c["pillar"] == "" or c["pillar"] in Data.PILLARS, "%s: pillar affinity valid" % id)
+		check(c["text"].length() > 10, "%s: has text" % id)
+		for e in c["effects"]:
+			check(Data.stat_valid(e["stat"]), "%s: stat %s resolves" % [id, e["stat"]])
+			if e.has("per_keyword"):
+				check(e["per_keyword"] in kw, "%s: per_keyword resolves" % id)
+				check(("[kw]%s[/kw]" % e["per_keyword"]) in c["text"], "%s: text marks keyword %s" % [id, e["per_keyword"]])
+			if e.has("per_site"):
+				check(Data.SITE_KINDS.has(e["per_site"]), "%s: per_site resolves" % id)
+			if e["stat"] == "unlock":
+				check(Data.BUILDINGS.has(e["building"]) and Data.BUILDINGS[e["building"]]["requires"] == id, "%s: unlock matches building.requires" % id)
+		for m in re.search_all(c["text"]):
+			check(m.get_string(1) in kw, "%s: marked [kw] is a keyword" % id)
+		if c.has("keyword"):
+			check(c["keyword"] in kw, "%s: keyword affinity valid" % id)
+		if c.has("site"):
+			check(Data.SITE_KINDS.has(c["site"]), "%s: site affinity valid" % id)
+		var req: Dictionary = c.get("requires", {})
+		for k in req:
+			check(k in Data.PILLARS or k in ["keyword", "site", "count"], "%s: requirement key %s" % [id, k])
+		if c["rarity"] == "epic":
+			check(not req.is_empty(), "%s: epics are gated" % id)
+	check(Data.CARDS.size() >= 34 and rarity["common"] >= 18 and rarity["rare"] >= 9 and rarity["epic"] >= 4, "card mix %s" % [rarity])
+	var settable := {}
+	for id in Data.BUILDINGS:
+		var b: Dictionary = Data.BUILDINGS[id]
+		check(b["keyword"] in kw, "%s: keyword valid" % id)
+		check(b["levels"].size() == 3, "%s: three levels" % id)
+		var last := 0.0
+		for lv in b["levels"]:
+			var tot := 0.0
+			for p in lv["pillars"]:
+				check(p in Data.PILLARS, "%s: level pillar valid" % id)
+				tot += lv["pillars"][p]
+			check(tot > last, "%s: levels strictly improve" % id)
+			last = tot
+		check(b["requires"] == "" or Data.CARDS.has(b["requires"]), "%s: requires resolves" % id)
+		for w in b["where"]:
+			check(w == "capital" or Data.SITE_KINDS.has(w), "%s: where %s resolves" % [id, w])
+			if w != "capital":
+				check(id in Data.SITE_KINDS[w]["outpost_buildings"], "%s listed by site %s" % [id, w])
+		settable[id] = true
+	for k in Data.SITE_KINDS:
+		var info: Dictionary = Data.SITE_KINDS[k]
+		check(not info["outpost_buildings"].is_empty(), "%s: has outpost buildings" % k)
+		for b in info["outpost_buildings"]:
+			check(Data.BUILDINGS.has(b) and k in Data.BUILDINGS[b]["where"], "%s: building %s fits" % [k, b])
+		for p in info["pillars"]:
+			check(p in Data.PILLARS, "%s: site pillar valid" % k)
+	for k in kw:
+		var n := 0
+		for id in Data.BUILDINGS:
+			n += 1 if Data.BUILDINGS[id]["keyword"] == k else 0
+		check(n >= 2, "keyword %s has buildings" % k)
+	check(Data.SCHEDULE.size() == 12, "schedule covers 12 years")
+	for y in Data.SCHEDULE:
+		var w: Dictionary = Data.WINTERS[Data.SCHEDULE[y]]
+		check(w["major"] == (y % 3 == 0), "year %d: major only at 3/6/9/12" % y)
+	for id in Data.WINTERS:
+		for p in Data.PILLARS:
+			check(Data.WINTERS[id]["weights"][p] in [0.5, 1.0, 2.0], "%s: weight for %s" % [id, p])
+	for a in Data.PILLARS:
+		for b in Data.PILLARS:
+			if a < b:
+				check(Data.PEOPLE_PAIR.has("%s|%s" % [a, b]), "people name for %s|%s" % [a, b])
