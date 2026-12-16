@@ -10,9 +10,9 @@ const ACTIONS_PER_SPRING := 3
 const CAPITAL_SLOTS := 6
 const MAX_LEVEL := 3
 const START_POP := 20
-const GROWTH_PER_POINT := 0.1
-const LOSS_PER_POINT := 0.7
-const MINOR_SCALE := 0.2  # minor winters get this much harder each year
+const GROWTH_PER_POINT := 0.012
+const LOSS_PER_POINT := 0.25
+const MINOR_SCALE := 1.2  # minor winters get this much harder each year
 const FOUNDING_YEARS := [1, 4, 7, 10]
 const OFFER_COUNT := 3
 const EPIC_WEIGHT := 14.0
@@ -56,16 +56,16 @@ const SITE_KINDS := {
 # requires: card id that unlocks it ("" = always available).
 const BUILDINGS := {
 	"granary": {"name": "Granary", "keyword": "Fields", "where": ["capital"], "requires": "",
-		"levels": [{"pillars": {"plenty": 2}}, {"pillars": {"plenty": 4}}, {"pillars": {"plenty": 6}}],
+		"levels": [{"pillars": {"plenty": 2}}, {"pillars": {"plenty": 3}}, {"pillars": {"plenty": 5}}],
 		"desc": "Stores the harvest."},
 	"herd_pens": {"name": "Herd Pens", "keyword": "Herds", "where": ["capital"], "requires": "",
-		"levels": [{"pillars": {"plenty": 1, "might": 1}}, {"pillars": {"plenty": 2, "might": 2}}, {"pillars": {"plenty": 3, "might": 3}}],
+		"levels": [{"pillars": {"plenty": 1, "might": 2}}, {"pillars": {"plenty": 2, "might": 3}}, {"pillars": {"plenty": 3, "might": 4}}],
 		"desc": "Cattle for milk and war."},
 	"barracks": {"name": "Barracks", "keyword": "Warbands", "where": ["capital"], "requires": "",
-		"levels": [{"pillars": {"might": 2}}, {"pillars": {"might": 4}}, {"pillars": {"might": 6}}],
+		"levels": [{"pillars": {"might": 3}}, {"pillars": {"might": 6}}, {"pillars": {"might": 9}}],
 		"desc": "Where the warbands train."},
 	"temple": {"name": "Temple", "keyword": "Shrines", "where": ["capital"], "requires": "",
-		"levels": [{"pillars": {"faith": 2}}, {"pillars": {"faith": 4}}, {"pillars": {"faith": 6}}],
+		"levels": [{"pillars": {"faith": 2}}, {"pillars": {"faith": 3}}, {"pillars": {"faith": 5}}],
 		"desc": "A house for the patron."},
 	"smithy": {"name": "Smithy", "keyword": "Workshops", "where": ["capital"], "requires": "",
 		"levels": [{"pillars": {"craft": 2}}, {"pillars": {"craft": 4}}, {"pillars": {"craft": 6}}],
@@ -80,11 +80,14 @@ const BUILDINGS := {
 		"levels": [{"pillars": {"craft": 3, "might": 1}}, {"pillars": {"craft": 5, "might": 2}}, {"pillars": {"craft": 8, "might": 3}}],
 		"desc": "Tin and copper become bronze."},
 	"oracle": {"name": "Oracle Cave", "keyword": "Shrines", "where": ["capital"], "requires": "cave_oracle",
-		"levels": [{"pillars": {"faith": 3}}, {"pillars": {"faith": 6}}, {"pillars": {"faith": 9}}],
+		"levels": [{"pillars": {"faith": 3}}, {"pillars": {"faith": 5}}, {"pillars": {"faith": 8}}],
 		"desc": "A voice answers from the dark."},
 	"megalith": {"name": "Great Megalith", "keyword": "Stone", "where": ["capital"], "requires": "megalith_builders",
 		"levels": [{"pillars": {"faith": 2, "craft": 1}}, {"pillars": {"faith": 3, "craft": 2}}, {"pillars": {"faith": 4, "craft": 4}}],
 		"desc": "A ring of standing stones."},
+	"chariot_works": {"name": "Chariot Works", "keyword": "Warbands", "where": ["capital"], "requires": "chariot_makers",
+		"levels": [{"pillars": {"might": 3}}, {"pillars": {"might": 6}}, {"pillars": {"might": 10}}],
+		"desc": "Fast war chariots."},
 	"quarry": {"name": "Quarry", "keyword": "Stone", "where": ["iron_hills"], "requires": "",
 		"levels": [{"pillars": {"craft": 2}}, {"pillars": {"craft": 4}}, {"pillars": {"craft": 6}}],
 		"desc": "Stone cut straight from the hills."},
@@ -92,22 +95,22 @@ const BUILDINGS := {
 		"levels": [{"pillars": {"craft": 2}}, {"pillars": {"craft": 3}}, {"pillars": {"craft": 5}}],
 		"desc": "Carts, bows and beams."},
 	"ford": {"name": "Ford and Fish Weirs", "keyword": "Fields", "where": ["river"], "requires": "",
-		"levels": [{"pillars": {"plenty": 2}}, {"pillars": {"plenty": 4}}, {"pillars": {"plenty": 6}}],
+		"levels": [{"pillars": {"plenty": 2}}, {"pillars": {"plenty": 3}}, {"pillars": {"plenty": 5}}],
 		"desc": "Fish traps and irrigated plots."},
 	"reed_weirs": {"name": "Reed Gardens", "keyword": "Fields", "where": ["marsh"], "requires": "",
 		"levels": [{"pillars": {"plenty": 2}}, {"pillars": {"plenty": 3, "faith": 1}}, {"pillars": {"plenty": 4, "faith": 2}}],
 		"desc": "Rice-like reeds grown in the fog."},
 	"horse_yards": {"name": "Horse Yards", "keyword": "Herds", "where": ["steppe", "meadow"], "requires": "",
-		"levels": [{"pillars": {"might": 2}}, {"pillars": {"might": 4}}, {"pillars": {"might": 6}}],
+		"levels": [{"pillars": {"might": 3}}, {"pillars": {"might": 5}}, {"pillars": {"might": 7}}],
 		"desc": "Breaking and breeding horses."},
 	"hunting_lodge": {"name": "Hunting Lodge", "keyword": "Warbands", "where": ["forest", "meadow", "steppe"], "requires": "",
-		"levels": [{"pillars": {"might": 1}}, {"pillars": {"might": 3}}, {"pillars": {"might": 5}}],
+		"levels": [{"pillars": {"might": 2}}, {"pillars": {"might": 4}}, {"pillars": {"might": 6}}],
 		"desc": "Hunters who also fight."},
 	"wayshrine": {"name": "Wayshrine", "keyword": "Shrines", "where": ["forest", "river", "meadow", "iron_hills", "steppe", "marsh"], "requires": "",
-		"levels": [{"pillars": {"faith": 1}}, {"pillars": {"faith": 3}}, {"pillars": {"faith": 5}}],
+		"levels": [{"pillars": {"faith": 1}}, {"pillars": {"faith": 2}}, {"pillars": {"faith": 3}}],
 		"desc": "A small shrine on the road."},
 	"grove_altar": {"name": "Grove Altar", "keyword": "Shrines", "where": ["sacred_grove"], "requires": "",
-		"levels": [{"pillars": {"faith": 3}}, {"pillars": {"faith": 6}}, {"pillars": {"faith": 9}}],
+		"levels": [{"pillars": {"faith": 3}}, {"pillars": {"faith": 5}}, {"pillars": {"faith": 8}}],
 		"desc": "An altar under the oldest oak."},
 	"gold_mine": {"name": "Gold Mine", "keyword": "Workshops", "where": ["gold_seam"], "requires": "",
 		"levels": [{"pillars": {"craft": 4}}, {"pillars": {"craft": 7}}, {"pillars": {"craft": 10}}],
@@ -116,7 +119,7 @@ const BUILDINGS := {
 		"levels": [{"pillars": {"might": 2, "craft": 2}}, {"pillars": {"might": 3, "craft": 3}}, {"pillars": {"might": 5, "craft": 5}}],
 		"desc": "Your warriors feast in a giant's hall."},
 	"floodplain_farms": {"name": "Floodplain Farms", "keyword": "Fields", "where": ["mother_river"], "requires": "",
-		"levels": [{"pillars": {"plenty": 4}}, {"pillars": {"plenty": 7}}, {"pillars": {"plenty": 10}}],
+		"levels": [{"pillars": {"plenty": 4}}, {"pillars": {"plenty": 6}}, {"pillars": {"plenty": 9}}],
 		"desc": "The river renews the soil every spring."},
 }
 
@@ -210,12 +213,15 @@ const CARDS := {
 	"megalith_builders": {"name": "Megalith Builders", "rarity": "rare", "pillar": "faith", "keyword": "Stone",
 		"effects": [{"stat": "unlock", "building": "megalith"}, {"stat": "faith", "per_keyword": "Stone", "add": 1}],
 		"text": "Unlocks the Great Megalith ([kw]Stone[/kw]). Each level of every [kw]Stone[/kw] building gives +1 Faith."},
+	"chariot_makers": {"name": "Chariot Makers", "rarity": "rare", "pillar": "might", "keyword": "Warbands",
+		"effects": [{"stat": "unlock", "building": "chariot_works"}, {"stat": "might", "add": 2}],
+		"text": "Unlocks the Chariot Works ([kw]Warbands[/kw]). +2 Might."},
 	"far_traders": {"name": "Far Traders", "rarity": "rare", "pillar": "craft",
 		"effects": [{"stat": "craft", "per_outposts": 1, "add": 1.5}],
 		"text": "Each outpost you hold gives +1.5 Craft."},
 	"warlords_oath": {"name": "Warlord's Oath", "rarity": "rare", "pillar": "might",
-		"effects": [{"stat": "might", "per_outposts": 1, "add": 1}, {"stat": "weight_might_in_raiding", "add": 1.0}],
-		"text": "Each outpost you hold gives +1 Might. Against raiding parties, Might counts one more time."},
+		"effects": [{"stat": "might", "per_outposts": 1, "add": 2}, {"stat": "weight_might_in_raiding", "add": 1.0}],
+		"text": "Each outpost you hold gives +2 Might. Against raiding parties, Might counts one more time."},
 	"far_pilgrims": {"name": "Pilgrims of Far Places", "rarity": "rare", "pillar": "faith",
 		"effects": [{"stat": "faith", "per_wonders": 1, "add": 3}, {"stat": "craft", "per_wonders": 1, "add": 2}],
 		"text": "Each wonder you hold gives +3 Faith and +2 Craft."},
@@ -252,25 +258,27 @@ const CARDS := {
 # --- Winters ---
 # weights: pillar -> 2 (favoured) | 1 | 0.5 (opposed). Minor strength grows by MINOR_SCALE per year.
 const WINTERS := {
-	"mild": {"name": "A Mild Winter", "desc": "A quiet season. Everything counts a little.", "strength": 5.0, "major": false,
+	"mild": {"name": "A Mild Winter", "desc": "A quiet season. Everything counts a little.", "strength": 8.0, "major": false,
 		"weights": {"might": 1.0, "plenty": 1.0, "craft": 1.0, "faith": 1.0}},
-	"hungry": {"name": "A Hungry Winter", "desc": "Stores run low. Plenty counts double.", "strength": 5.0, "major": false,
+	"hungry": {"name": "A Hungry Winter", "desc": "Stores run low. Plenty counts double.", "strength": 8.0, "major": false,
 		"weights": {"might": 1.0, "plenty": 2.0, "craft": 1.0, "faith": 1.0}},
-	"raiding": {"name": "A Raiding Party", "desc": "Raiders probe your borders. Might counts double.", "strength": 5.0, "major": false,
+	"raiding": {"name": "A Raiding Party", "desc": "Raiders probe your borders. Might counts double.", "strength": 8.0, "major": false,
 		"weights": {"might": 2.0, "plenty": 1.0, "craft": 1.0, "faith": 1.0}},
-	"tribute": {"name": "A Demand for Tribute", "desc": "A rich neighbour wants gifts. Craft counts double.", "strength": 5.0, "major": false,
+	"tribute": {"name": "A Demand for Tribute", "desc": "A rich neighbour wants gifts. Craft counts double.", "strength": 8.0, "major": false,
 		"weights": {"might": 1.0, "plenty": 1.0, "craft": 2.0, "faith": 1.0}},
-	"plague": {"name": "A Winter Sickness", "desc": "Fever in the huts. Faith counts double.", "strength": 5.0, "major": false,
+	"plague": {"name": "A Winter Sickness", "desc": "Fever in the huts. Faith counts double.", "strength": 8.0, "major": false,
 		"weights": {"might": 1.0, "plenty": 1.0, "craft": 1.0, "faith": 2.0}},
-	"wolves": {"name": "The Winter Wolves", "desc": "Great packs howl at the gates. Might counts double, Craft half.", "strength": 14.0, "major": true,
+	"wolves": {"name": "The Winter Wolves", "desc": "Great packs howl at the gates. Might counts double, Craft half.", "major": true,
 		"weights": {"might": 2.0, "plenty": 1.0, "craft": 0.5, "faith": 1.0}},
-	"famine": {"name": "The Great Famine", "desc": "The harvest failed. Plenty counts double, Might half.", "strength": 26.0, "major": true,
+	"famine": {"name": "The Great Famine", "desc": "The harvest failed. Plenty counts double, Might half.",  "major": true,
 		"weights": {"might": 0.5, "plenty": 2.0, "craft": 1.0, "faith": 1.0}},
-	"tyrant": {"name": "The Bronze Tyrant", "desc": "A tyrant demands tribute in bronze. Craft counts double, Faith half.", "strength": 38.0, "major": true,
+	"tyrant": {"name": "The Bronze Tyrant", "desc": "A tyrant demands tribute in bronze. Craft counts double, Faith half.",  "major": true,
 		"weights": {"might": 1.0, "plenty": 1.0, "craft": 2.0, "faith": 0.5}},
-	"long_night": {"name": "The Long Night", "desc": "The sun does not return. Faith counts double, Plenty half.", "strength": 52.0, "major": true,
+	"long_night": {"name": "The Long Night", "desc": "The sun does not return. Faith counts double, Plenty half.",  "major": true,
 		"weights": {"might": 1.0, "plenty": 0.5, "craft": 1.0, "faith": 2.0}},
 }
+# Major winters are shuffled between years 3/6/9/12 per run (see Game.schedule); strength belongs to the slot.
+const MAJOR_STRENGTH := {3: 35.0, 6: 95.0, 9: 205.0, 12: 240.0}
 const SCHEDULE := {1: "mild", 2: "hungry", 3: "wolves", 4: "raiding", 5: "tribute", 6: "famine",
 	7: "plague", 8: "hungry", 9: "tyrant", 10: "raiding", 11: "tribute", 12: "long_night"}
 

@@ -38,6 +38,7 @@ func _initialize() -> void:
 	test_lose_at_zero_population()
 	test_win_after_final()
 	test_growth_report_adds_up()
+	test_major_winters_shuffle_per_seed()
 	test_people_name_and_timeline()
 	test_content_valid()
 	print("test_game: %d failure(s)" % failures)
@@ -364,7 +365,7 @@ func test_bonus_pick_after_major() -> void:
 	_strong(g)
 	g.end_spring()
 	g.choose_offer(0)
-	check(g.winter_report["passed"] and g.winter_report["winter_id"] == "wolves", "year 3 is the wolves and a strong tribe passes")
+	check(g.winter_report["passed"] and Data.WINTERS[g.winter_report["winter_id"]]["major"], "year 3 is a major winter and a strong tribe passes")
 	check(g.bonus_offers.size() == 3, "passing a major winter offers a bonus pick")
 	for id in g.bonus_offers:
 		check(Data.CARDS[id]["rarity"] != "common", "bonus cards are rare or better")
@@ -384,14 +385,18 @@ func test_winter_weights_and_pop_loss() -> void:
 	var before := g.population
 	g.choose_offer(0)
 	var r: Dictionary = g.winter_report
-	check(r["weights"]["might"] == 2.0 and r["weights"]["craft"] == 0.5, "wolves favour Might and oppose Craft")
+	var base: Dictionary = Data.WINTERS[r["winter_id"]]["weights"]
+	check(base.values().has(2.0) and base.values().has(0.5), "a major winter has a favoured and an opposed pillar")
+	for p in Data.PILLARS:
+		check(r["weights"][p] == base[p], "%s weight comes from the winter" % p)
 	var sum := 0.0
 	for p in Data.PILLARS:
 		sum += r["contributions"][p]
 	check(absf(sum - r["score"]) < 0.001, "contributions add up to the score")
 	check(not r["passed"] and r["pop_lost"] == ceili((r["needed"] - r["score"]) * Data.LOSS_PER_POINT), "loss is the shortfall scaled")
 	check(g.population == before - r["pop_lost"], "population drops by pop_lost")
-	check(r["name"] == Data.WINTERS["wolves"]["name"] and r["year"] == 3, "report names the winter")
+	check(r["name"] == Data.WINTERS[g.winter_for_year(3)]["name"] and r["year"] == 3, "report names the winter")
+	check(r["needed"] == Data.MAJOR_STRENGTH[3], "major strength belongs to the year slot")
 
 
 func test_winter_pass_costs_nothing() -> void:
@@ -404,7 +409,7 @@ func test_winter_pass_costs_nothing() -> void:
 func test_lose_final_winter() -> void:
 	var g := _autumn_of(12)
 	g.choose_offer(0)
-	check(not g.winter_report["passed"] and g.winter_report["winter_id"] == "long_night", "do-nothing fails the Long Night")
+	check(not g.winter_report["passed"] and g.winter_report["year"] == 12, "do-nothing fails the final winter")
 	check(g.population > 0 and g.continue_year() and g.phase == Game.Phase.LOST, "failing the final threat loses even with people left")
 
 
@@ -421,6 +426,7 @@ func test_win_after_final() -> void:
 	var g := _autumn_of(12)
 	for b in ["temple", "oracle", "megalith", "smithy", "bronze_foundry", "stonecutters"]:
 		_give(g, b, 0, 3)
+	g.cards.assign(Data.CARDS.keys())
 	g.choose_offer(0)
 	check(g.winter_report["passed"], "a stacked tribe passes the final winter (%.1f vs %.1f)" % [g.winter_report["score"], g.winter_report["needed"]])
 	g.continue_year()
@@ -430,6 +436,7 @@ func test_win_after_final() -> void:
 func test_growth_report_adds_up() -> void:
 	var g := _spring()
 	_strong(g)
+	g.cards.assign(Data.CARDS.keys())
 	var rep := g._growth()
 	var sum := 0
 	for part in rep["parts"]:
@@ -439,6 +446,23 @@ func test_growth_report_adds_up() -> void:
 	var first := Game.new(2)
 	first.found(first.foundable_sites()[0])
 	check(first.growth_report.has("total") and first.population == Data.START_POP + first.growth_report["total"], "entering spring applies growth once")
+
+
+func test_major_winters_shuffle_per_seed() -> void:
+	var orders := {}
+	for s in 20:
+		var g := Game.new(s)
+		var ids: Array = []
+		for y in [3, 6, 9, 12]:
+			ids.append(g.winter_for_year(y))
+		var sorted_ids := ids.duplicate()
+		sorted_ids.sort()
+		check(sorted_ids == ["famine", "long_night", "tyrant", "wolves"], "seed %d: majors are a permutation of the four" % s)
+		orders[str(ids)] = true
+		for y in [1, 2, 4, 5, 7, 8, 10, 11]:
+			check(g.winter_for_year(y) == Data.SCHEDULE[y], "minor winters stay fixed")
+		check(Game.new(s).timeline() == g.timeline(), "same seed, same schedule")
+	check(orders.size() > 4, "different seeds order the majors differently")
 
 
 func test_people_name_and_timeline() -> void:

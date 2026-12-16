@@ -25,12 +25,16 @@ var winter_report: Dictionary = {}
 var log: Array[String] = []
 ## Stat names asked for that Data.stat_valid rejects. Content tests expect this to stay empty.
 var bad_stats: Array[String] = []
+## Year -> winter id for this run. Minors are fixed, the four major winters are shuffled over years 3/6/9/12.
+var schedule: Dictionary = {}
 var last_error := ""
+var _top: Array[String] = []  # dominant pillars while offers are being weighed
 
 
 func _init(seed_value: int) -> void:
 	map = RegionMap.new(seed_value)
 	rng.seed = seed_value + 7919
+	_make_schedule()
 	settlements.append({"kind": "capital", "site": -1, "cell": map.capital, "slots": [] as Array[Dictionary]})
 	_log("Your people make camp. Choose where they will found their first outpost.")
 
@@ -169,15 +173,30 @@ func wonder_count() -> int:
 	return n
 
 
+func _make_schedule() -> void:
+	schedule = Data.SCHEDULE.duplicate()
+	var majors: Array = []
+	for y in Data.MAJOR_STRENGTH:
+		majors.append(Data.SCHEDULE[y])
+	for i in range(majors.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var tmp = majors[i]
+		majors[i] = majors[j]
+		majors[j] = tmp
+	var n := 0
+	for y in Data.MAJOR_STRENGTH:
+		schedule[y] = majors[n]
+		n += 1
+
+
 func winter_for_year(y: int) -> String:
-	return Data.SCHEDULE[y]
+	return schedule[y]
 
 
 func winter_needed(y: int) -> float:
-	var w: Dictionary = Data.WINTERS[Data.SCHEDULE[y]]
-	if w["major"]:
-		return w["strength"]
-	return w["strength"] * (1.0 + Data.MINOR_SCALE * (y - 1))
+	if Data.MAJOR_STRENGTH.has(y):
+		return Data.MAJOR_STRENGTH[y]
+	return Data.WINTERS[schedule[y]]["strength"] * (1.0 + Data.MINOR_SCALE * (y - 1))
 
 
 func winter_weights(winter_id: String) -> Dictionary:
@@ -200,7 +219,7 @@ func winter_score(winter_id: String) -> float:
 func timeline() -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	for y in range(1, Data.YEARS + 1):
-		var id: String = Data.SCHEDULE[y]
+		var id: String = schedule[y]
 		out.append({"year": y, "winter_id": id, "major": Data.WINTERS[id]["major"],
 			"founding_after": (y + 1) in Data.FOUNDING_YEARS})
 	return out
@@ -447,7 +466,7 @@ func requirements_met(req: Dictionary) -> bool:
 func _card_weight(id: String) -> float:
 	var c: Dictionary = Data.CARDS[id]
 	var w: float = {"common": 10.0, "rare": 4.0, "epic": Data.EPIC_WEIGHT}[c["rarity"]]
-	var top := dominant_pillars()
+	var top := _top
 	var pil: String = c["pillar"]
 	if pil != "" and pil == top[0]:
 		w *= 3.0
@@ -474,7 +493,8 @@ func _pool(bonus: bool) -> Array[String]:
 
 func _make_offers(into: Array[String], reasons: Array[String], bonus: bool) -> void:
 	var pool := _pool(bonus)
-	var top := dominant_pillars()[0]
+	_top = dominant_pillars()
+	var top := _top[0]
 	into.clear()
 	reasons.clear()
 	while into.size() < Data.OFFER_COUNT and not pool.is_empty():
