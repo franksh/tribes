@@ -57,7 +57,7 @@ func _make_theme() -> Theme:
 	panel.border_color = Color(0.45, 0.38, 0.27, 0.8)
 	panel.set_border_width_all(1)
 	th.set_stylebox("panel", "PanelContainer", panel)
-	th.set_default_font_size(14)
+	th.set_default_font_size(16)
 	th.set_color("font_color", "Label", TEXT)
 	for state in ["normal", "hover", "pressed", "disabled"]:
 		var sb := StyleBoxFlat.new()
@@ -83,7 +83,7 @@ func _panel(parent: Control) -> VBoxContainer:
 	return v
 
 
-func _label(parent: Control, text := "", font_size := 14, color := TEXT) -> Label:
+func _label(parent: Control, text := "", font_size := 16, color := TEXT) -> Label:
 	var l := Label.new()
 	l.text = text
 	l.add_theme_font_size_override("font_size", font_size)
@@ -274,7 +274,7 @@ func _update_build_panel() -> void:
 		var btn := Button.new()
 		btn.text = "%s  (%d materials)\n%s" % [b["name"], e[2], b["desc"]]
 		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		btn.add_theme_font_size_override("font_size", 12)
+		btn.add_theme_font_size_override("font_size", 14)
 		btn.disabled = not e[1]
 		btn.tooltip_text = "%s (%s)\n%s\nTags: %s" % [b["name"], b["tradition"], b["desc"], ", ".join(b["tags"])]
 		btn.pressed.connect(func() -> void: game.build(bid, selected))
