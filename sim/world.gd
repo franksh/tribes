@@ -30,7 +30,7 @@ func _init(w: int, h: int, seed_value: int) -> void:
 	rng.seed = seed_value
 	_generate(seed_value)
 	_setup_pathfinding()
-	hq = _nearest_walkable(Vector2i(w / 2, h / 2))
+	hq = _nearest_walkable(Vector2i(floori(w / 2.0), floori(h / 2.0)))
 	gathering_site = hq
 	for i in 5:
 		spawn_villager()
