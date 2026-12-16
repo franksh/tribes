@@ -194,8 +194,9 @@ func test_win_after_final_year() -> void:
 	var g := Game.new(1)
 	g.year = Data.YEARS
 	_to_autumn(g)
+	g.offers = ["seed_corn"] as Array[String]  # neutral card
 	g.food = 100000.0
-	g.population = 80.0
+	g.population = 140.0
 	for cid: String in Data.CARDS:
 		if Data.CARDS[cid]["tradition"] in ["Raiders", "Builders"] and Data.CARDS[cid]["rarity"] != "doctrine":
 			g.chosen_cards.append(cid)
