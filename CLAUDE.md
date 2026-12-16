@@ -2,6 +2,8 @@
 
 Godot **4.8**, GDScript. Use Godot 4 APIs only (no `KinematicBody2D`, `yield`, `TileMap` node; use `CharacterBody2D`, `await`, `TileMapLayer`).
 
+Read [docs/design.md](docs/design.md) before gameplay work. Its pillars and decided sections are the target; raise conflicts instead of drifting from them.
+
 ## Verify every change
 
 ```
