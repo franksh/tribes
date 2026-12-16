@@ -161,6 +161,7 @@ func _to_threat_year(tid: String) -> Game:
 		if Data.THREAT_SCHEDULE[y] == tid:
 			g.year = y
 	_to_autumn(g)
+	g.offers = ["seed_corn"] as Array[String]  # neutral card, no combat stats
 	g.food = 1000.0
 	g.population = 20.0
 	return g
@@ -189,7 +190,7 @@ func test_win_after_final_year() -> void:
 	g.year = Data.YEARS
 	_to_autumn(g)
 	g.food = 1000.0
-	g.population = 40.0
+	g.population = 80.0
 	for cid: String in Data.CARDS:
 		if Data.CARDS[cid]["tradition"] in ["Raiders", "Builders"] and Data.CARDS[cid]["rarity"] != "doctrine":
 			g.chosen_cards.append(cid)

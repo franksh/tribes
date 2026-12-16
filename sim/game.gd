@@ -442,7 +442,7 @@ func _fight(tid: String, report: Dictionary) -> void:
 		var loot := maxf(0.0, stat("loot"))
 		report["loot"] = loot
 		food += loot
-		materials += loot * 0.5
+		materials += loot
 		_log("%s driven off%s." % [th["name"], (", %d loot" % int(loot)) if loot > 0.0 else ""])
 		return
 	var losses: Array[String] = report["losses"]

@@ -20,7 +20,7 @@ const FORAGE_FOOD := 0.14
 const FORAGE_MATERIALS := 0.3
 const UPKEEP_PER_POP := 1.0
 const STARVE_FACTOR := 0.8
-const MIGHT_PER_POP := 0.15
+const MIGHT_PER_POP := 0.25
 const DEFENCE_BASE := 2.0
 const LOSS_POP_FRACTION := 0.2
 const OUTPOST_RANGE := 14.0
@@ -74,15 +74,15 @@ const THREATS := {
 	},
 	"raiders": {
 		"name": "The Ash Riders", "desc": "Mounted raiders. Strong against walls, weak against cavalry.",
-		"strength": 15.0, "counters": {"might": 0.7, "defence": 0.9}, "on_loss": "outpost",
+		"strength": 18.0, "counters": {"might": 0.7, "defence": 0.9}, "on_loss": "outpost",
 	},
 	"ash_chief": {
 		"name": "The Ash Chief's Host", "desc": "A united horde. Needs both spears and walls.",
-		"strength": 25.0, "counters": {"might": 0.8, "defence": 0.8}, "on_loss": "building",
+		"strength": 30.0, "counters": {"might": 0.8, "defence": 0.8}, "on_loss": "building",
 	},
 	"warband": {
 		"name": "The Bronze King's War Band", "desc": "The final war. Everything you built is tested.",
-		"strength": 38.0, "counters": {"might": 0.8, "defence": 0.8}, "on_loss": "population",
+		"strength": 44.0, "counters": {"might": 0.8, "defence": 0.8}, "on_loss": "population",
 	},
 }
 const THREAT_SCHEDULE := {3: "wolves", 6: "raiders", 9: "ash_chief", 12: "warband"}
@@ -117,8 +117,8 @@ const BUILDINGS := {
 	"plunder_hall": {
 		"name": "Plunder Hall", "tradition": "Raiders", "cost": {"materials": 30}, "where": "capital",
 		"tags": ["loot", "war"], "requires_tags": {"war": 1},
-		"effects": [{"stat": "loot", "add": 12}, {"stat": "might", "add": 1}],
-		"desc": "+12 loot per won fight, +1 might",
+		"effects": [{"stat": "loot", "add": 12}, {"stat": "might", "add": 3}],
+		"desc": "+12 loot per won fight, +3 might",
 	},
 	"trophy_hall": {
 		"name": "Trophy Hall", "tradition": "Raiders", "cost": {"materials": 35}, "where": "capital",
@@ -129,8 +129,8 @@ const BUILDINGS := {
 	"fields": {
 		"name": "Fields", "tradition": "Farmers", "cost": {"materials": 15}, "where": "any",
 		"tags": ["fields"],
-		"effects": [{"stat": "food_flat", "add": 0.18}, {"stat": "food_mult", "add": 0.05}],
-		"desc": "+0.18 food/s, +5% food",
+		"effects": [{"stat": "food_flat", "add": 0.18}, {"stat": "food_mult", "add": 0.05}, {"stat": "might", "add": 1}],
+		"desc": "+0.18 food/s, +5% food, +1 might",
 	},
 	"granary": {
 		"name": "Granary", "tradition": "Farmers", "cost": {"materials": 25}, "where": "any",
@@ -141,8 +141,8 @@ const BUILDINGS := {
 	"irrigation_works": {
 		"name": "Irrigation Works", "tradition": "Farmers", "cost": {"materials": 30}, "where": "any",
 		"tags": ["fields", "water"], "locked": true,
-		"effects": [{"stat": "yield_river", "add": 0.6}, {"stat": "food_flat", "add": 0.1}],
-		"desc": "River sites +60%, +0.1 food/s",
+		"effects": [{"stat": "yield_river", "add": 0.6}, {"stat": "food_flat", "add": 0.1}, {"stat": "defence", "add": 2}],
+		"desc": "River sites +60%, +0.1 food/s, +2 defence",
 	},
 	"palisade": {
 		"name": "Palisade", "tradition": "Builders", "cost": {"materials": 25}, "where": "any",
@@ -239,7 +239,7 @@ const CARDS := {
 	},
 	"ploughs": {
 		"name": "Ox Ploughs", "tradition": "Farmers", "tags": ["fields", "herd"], "rarity": "common",
-		"effects": [{"stat": "food_mult", "add": 0.12}, {"stat": "might", "add": 2}], "desc": "+12% food, +2 might",
+		"effects": [{"stat": "food_mult", "add": 0.12}, {"stat": "might", "add": 3}], "desc": "+12% food, +3 might",
 	},
 	"grain_stores": {
 		"name": "Grain Stores", "tradition": "Farmers", "tags": ["storage"], "rarity": "common",
