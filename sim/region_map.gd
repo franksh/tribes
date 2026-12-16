@@ -1,18 +1,22 @@
-## Terrain grid, sites and capital cell. Pure data, generated from a seed.
+## Terrain grid, ring sites and the path graph. Pure data, generated from a seed.
 extends RefCounted
 
 const Data = preload("res://sim/data.gd")
 
 enum Terrain { WATER, SAND, GRASS, FOREST, HILLS, STEPPE, MOUNTAIN }
 
-const SITE_PLAN := ["forest", "river", "hills", "steppe", "forest", "river", "hills", "steppe", "grove", "forest"]
-const NEAR_SITES := 4  # the first sites are placed close to the capital
+const RING_RADIUS := {1: Vector2(8.0, 12.0), 2: Vector2(16.0, 22.0), 3: Vector2(26.0, 31.0)}
+const RING_COUNT := {1: 4, 2: 6, 3: 3}
+const Y_SQUASH := 0.8  # the map is wider than tall
 
 var width: int = Data.MAP_W
 var height: int = Data.MAP_H
 var terrain := PackedByteArray()
 var capital := Vector2i.ZERO
-var sites: Array[Dictionary] = []  # {kind, cell, richness, claimed}
+## {kind, ring, cell, neighbors: Array[int], claimed: bool}
+var sites: Array[Dictionary] = []
+## Indices of the ring 1 sites linked to the capital.
+var capital_links: Array[int] = []
 
 
 func _init(seed_value: int) -> void:
@@ -21,6 +25,7 @@ func _init(seed_value: int) -> void:
 	_generate_terrain(seed_value)
 	capital = _find_capital()
 	_place_sites(rng)
+	_link_sites(rng)
 
 
 func idx(cell: Vector2i) -> int:
@@ -33,6 +38,20 @@ func in_bounds(cell: Vector2i) -> bool:
 
 func terrain_at(cell: Vector2i) -> int:
 	return terrain[idx(cell)]
+
+
+## Site indices reachable through links from the capital.
+func reachable_from_capital() -> Array[int]:
+	var seen: Array[int] = []
+	var todo: Array[int] = capital_links.duplicate()
+	while not todo.is_empty():
+		var i: int = todo.pop_back()
+		if i in seen:
+			continue
+		seen.append(i)
+		for n in sites[i]["neighbors"]:
+			todo.append(n)
+	return seen
 
 
 func _generate_terrain(seed_value: int) -> void:
@@ -73,64 +92,104 @@ func _find_capital() -> Vector2i:
 				var c := Vector2i(x, y)
 				if in_bounds(c) and terrain_at(c) == Terrain.GRASS:
 					return c
+	terrain[idx(centre)] = Terrain.GRASS
 	return centre
 
 
-func _fits(kind: String, c: Vector2i) -> bool:
-	var t := terrain_at(c)
+func _kinds_for_ring(ring: int) -> Array[String]:
+	var out: Array[String] = []
+	for k in Data.SITE_KINDS:
+		if Data.SITE_KINDS[k]["ring"] == ring:
+			out.append(k)
+	return out
+
+
+func _terrain_for(kind: String) -> int:
 	match kind:
 		"forest":
-			return t == Terrain.FOREST
-		"hills":
-			return t == Terrain.HILLS
+			return Terrain.FOREST
+		"iron_hills", "giants_ruins":
+			return Terrain.HILLS
 		"steppe":
-			return t == Terrain.STEPPE
-		"grove":
-			return t == Terrain.GRASS or t == Terrain.FOREST
-		"river":
-			if t != Terrain.GRASS and t != Terrain.SAND and t != Terrain.FOREST:
-				return false
-			for d in [Vector2i(2, 0), Vector2i(-2, 0), Vector2i(0, 2), Vector2i(0, -2)]:
-				if in_bounds(c + d) and terrain_at(c + d) == Terrain.WATER:
-					return true
-			return false
-	return false
-
-
-func _spaced(c: Vector2i, min_site_gap: float) -> bool:
-	if Vector2(c - capital).length() < 4.0:
-		return false
-	for s in sites:
-		if Vector2(c - (s["cell"] as Vector2i)).length() < min_site_gap:
-			return false
-	return true
+			return Terrain.STEPPE
+		"river", "mother_river":
+			return Terrain.SAND
+	return Terrain.GRASS
 
 
 func _place_sites(rng: RandomNumberGenerator) -> void:
-	for n in SITE_PLAN.size():
-		var kind: String = SITE_PLAN[n]
-		var lo := 5.0
-		var hi := 13.0 if n < NEAR_SITES else 30.0
-		var cell := Vector2i(-1, -1)
-		# Prefer matching terrain, then any land, relaxing spacing last.
-		for pass_i in 3:
-			for attempt in 400:
-				var c := capital + Vector2i(rng.randi_range(-int(hi), int(hi)), rng.randi_range(-int(hi), int(hi)))
-				if not in_bounds(c):
-					continue
-				var dist := Vector2(c - capital).length()
-				if dist < lo or dist > hi:
-					continue
-				if terrain_at(c) == Terrain.WATER or terrain_at(c) == Terrain.MOUNTAIN:
-					continue
-				if pass_i == 0 and not _fits(kind, c):
-					continue
-				if not _spaced(c, 5.0 if pass_i < 2 else 2.0):
-					continue
-				cell = c
-				break
-			if cell.x >= 0:
-				break
-		if cell.x < 0:
-			continue
-		sites.append({"kind": kind, "cell": cell, "richness": rng.randi_range(1, 3), "claimed": false})
+	for ring in [1, 2, 3]:
+		var kinds := _kinds_for_ring(ring)
+		var picked: Array[String] = []
+		if ring == 3:
+			_shuffle(kinds, rng)
+			picked = kinds.slice(0, RING_COUNT[ring])
+		else:
+			# Every kind appears at least once, the rest are random.
+			picked = kinds.duplicate()
+			while picked.size() < RING_COUNT[ring]:
+				picked.append(kinds[rng.randi_range(0, kinds.size() - 1)])
+			_shuffle(picked, rng)
+		var count: int = RING_COUNT[ring]
+		var offset := rng.randf() * TAU
+		for n in count:
+			var angle := offset + TAU * n / count + rng.randf_range(-0.25, 0.25)
+			var radius := rng.randf_range(RING_RADIUS[ring].x, RING_RADIUS[ring].y)
+			var cell := _land_cell(capital + Vector2i(roundi(cos(angle) * radius), roundi(sin(angle) * radius * Y_SQUASH)))
+			var kind := picked[n]
+			# Carve the matching terrain so the site looks right.
+			terrain[idx(cell)] = _terrain_for(kind)
+			sites.append({"kind": kind, "ring": ring, "cell": cell, "neighbors": [] as Array[int], "claimed": false})
+
+
+func _shuffle(arr: Array, rng: RandomNumberGenerator) -> void:
+	for i in range(arr.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var tmp = arr[i]
+		arr[i] = arr[j]
+		arr[j] = tmp
+
+
+func _land_cell(c: Vector2i) -> Vector2i:
+	c = Vector2i(clampi(c.x, 3, width - 4), clampi(c.y, 3, height - 4))
+	# Keep sites apart from each other and the capital.
+	for attempt in 12:
+		var ok := Vector2(c - capital).length() >= 5.0
+		for s in sites:
+			if Vector2(c - (s["cell"] as Vector2i)).length() < 4.0:
+				ok = false
+		if ok:
+			return c
+		c = Vector2i(clampi(c.x + (1 if attempt % 2 == 0 else -2), 3, width - 4), clampi(c.y + (2 if attempt % 3 == 0 else -1), 3, height - 4))
+	return c
+
+
+func _nearest(from: int, ring: int, count: int) -> Array[int]:
+	var cands: Array[int] = []
+	for i in sites.size():
+		if sites[i]["ring"] == ring:
+			cands.append(i)
+	var origin: Vector2i = sites[from]["cell"]
+	cands.sort_custom(func(a: int, b: int) -> bool:
+		return Vector2(sites[a]["cell"] - origin).length() < Vector2(sites[b]["cell"] - origin).length())
+	return cands.slice(0, count)
+
+
+func _connect(a: int, b: int) -> void:
+	if b not in sites[a]["neighbors"]:
+		sites[a]["neighbors"].append(b)
+	if a not in sites[b]["neighbors"]:
+		sites[b]["neighbors"].append(a)
+
+
+func _link_sites(rng: RandomNumberGenerator) -> void:
+	for i in sites.size():
+		match sites[i]["ring"]:
+			1:
+				capital_links.append(i)
+			2:
+				for j in _nearest(i, 1, rng.randi_range(1, 2)):
+					_connect(i, j)
+			3:
+				for j in _nearest(i, 2, rng.randi_range(1, 2)):
+					_connect(i, j)
