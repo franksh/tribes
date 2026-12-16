@@ -1,507 +1,547 @@
-## The whole run state and rules. No nodes, rendering or input.
+## Run state and rules for prototype v2 (turn based). No nodes, rendering or input.
 extends RefCounted
 
 const Data = preload("res://sim/data.gd")
 const RegionMap = preload("res://sim/region_map.gd")
 
-enum Phase { GROWTH, AUTUMN, WINTER, WON, LOST }
+enum Phase { FOUNDING, SPRING, AUTUMN, WINTER, WON, LOST }
 
+var map: RegionMap
 var rng := RandomNumberGenerator.new()
 var year := 1
-var phase: int = Phase.GROWTH
-var phase_progress := 0.0
-var food := Data.START_FOOD
-var materials := Data.START_MATERIALS
-var faith := 0.0
+var phase: int = Phase.FOUNDING
+var actions_left := 0
 var population := Data.START_POP
-var housing := Data.HOUSING_BASE
-var map: RegionMap
+## {kind: "capital"|"outpost", site: int (-1 capital), cell: Vector2i, slots: Array[{building, level}]}
 var settlements: Array[Dictionary] = []
-var tags: Dictionary = {}
-var traditions: Dictionary = {}
-var chosen_cards: Array[String] = []
+var cards: Array[String] = []
 var offers: Array[String] = []
+var offer_reasons: Array[String] = []
+var bonus_offers: Array[String] = []
+var bonus_offer_reasons: Array[String] = []
+var growth_report: Dictionary = {}
 var winter_report: Dictionary = {}
-@warning_ignore("shadowed_global_identifier")  # name is part of the view contract
+@warning_ignore("shadowed_global_identifier")  # the spec names this field `log`
 var log: Array[String] = []
-var unlocked: Dictionary = {}
-var starved_total := 0  # people lost to famine over the whole run
-var bad_stats: Array[String] = []  # unknown stat names asked of stat(), a bug if non-empty
-
-var _phase_time := 0.0
-var _effects: Array[Dictionary] = []
+## Stat names asked for that Data.stat_valid rejects. Content tests expect this to stay empty.
+var bad_stats: Array[String] = []
+var last_error := ""
 
 
-func _init(seed_value: int = 1) -> void:
-	rng.seed = seed_value
+func _init(seed_value: int) -> void:
 	map = RegionMap.new(seed_value)
-	settlements.append({"kind": "capital", "site": -1, "cell": map.capital, "buildings": [] as Array[String]})
-	_recalc()
-	_log("A small band settles near %s." % _region_name())
+	rng.seed = seed_value + 7919
+	settlements.append({"kind": "capital", "site": -1, "cell": map.capital, "slots": [] as Array[Dictionary]})
+	_log("Your people make camp. Choose where they will found their first outpost.")
 
 
-# --- Modifier system ---
+# --- Stats and pillars ---
 
+func _effect_value(e: Dictionary) -> float:
+	var v: float = e.get("add", 0.0)
+	if e.has("per_keyword"):
+		return v * keyword_levels(e["per_keyword"])
+	if e.has("per_site"):
+		return v * site_count(e["per_site"])
+	if e.has("per_outposts"):
+		return v * (settlements.size() - 1)
+	if e.has("per_wonders"):
+		return v * wonder_count()
+	return v
+
+
+## Sum of card effects for a stat. Unknown stats are recorded in bad_stats and give 0.
 func stat(stat_name: String) -> float:
-	if not Data.is_known_stat(stat_name):
-		bad_stats.append(stat_name)
+	if not Data.stat_valid(stat_name):
+		if stat_name not in bad_stats:
+			bad_stats.append(stat_name)
 		return 0.0
 	var total := 0.0
-	for e in _effects:
-		if e["stat"] != stat_name:
-			continue
-		var amount: float = e.get("add", 0.0)
-		if e.has("per_tag"):
-			amount *= float(tags.get(e["per_tag"], 0))
-		total += amount
+	for cid in cards:
+		for e in Data.CARDS[cid]["effects"]:
+			if e["stat"] == stat_name:
+				total += _effect_value(e)
 	return total
 
 
-## Rebuilds tags, traditions, unlocks, effects and housing from buildings and cards.
-func _recalc() -> void:
-	tags.clear()
-	traditions.clear()
-	unlocked.clear()
-	_effects.clear()
-	var sources: Array[Dictionary] = []
+func pillar_breakdown(p: String) -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	out.append({"source": "Your capital", "amount": 1.0})
+	var subtotal := 1.0
 	for s in settlements:
-		for bid: String in s["buildings"]:
-			sources.append(Data.BUILDINGS[bid])
-	for cid in chosen_cards:
-		sources.append(Data.CARDS[cid])
-	for src in sources:
-		var trad: String = src["tradition"]
-		traditions[trad] = int(traditions.get(trad, 0)) + 1
-		for t: String in src["tags"]:
-			tags[t] = int(tags.get(t, 0)) + 1
-		for e: Dictionary in src["effects"]:
-			_effects.append(e)
-			if e["stat"] == "unlock":
-				unlocked[e["building"]] = true
-	housing = Data.HOUSING_BASE + int(stat("housing"))
+		if s["site"] >= 0:
+			var kind: String = map.sites[s["site"]]["kind"]
+			var base: float = Data.SITE_KINDS[kind]["pillars"].get(p, 0.0)
+			if base > 0.0:
+				var amount := base * (1.0 + stat("site_mult_" + kind))
+				out.append({"source": Data.SITE_KINDS[kind]["name"], "amount": amount})
+				subtotal += amount
+		for slot in s["slots"]:
+			var b: Dictionary = Data.BUILDINGS[slot["building"]]
+			var amount: float = b["levels"][slot["level"] - 1]["pillars"].get(p, 0.0)
+			if amount > 0.0:
+				var where: String = "capital" if s["site"] < 0 else Data.SITE_KINDS[map.sites[s["site"]]["kind"]]["name"]
+				out.append({"source": "%s %s (%s)" % [b["name"], _roman(slot["level"]), where], "amount": amount})
+				subtotal += amount
+	for cid in cards:
+		var amount := 0.0
+		for e in Data.CARDS[cid]["effects"]:
+			if e["stat"] == p:
+				amount += _effect_value(e)
+		if amount != 0.0:
+			out.append({"source": Data.CARDS[cid]["name"], "amount": amount})
+			subtotal += amount
+	var mult := stat("mult_" + p) if Data.stat_valid("mult_" + p) else 0.0
+	if mult != 0.0:
+		out.append({"source": "Bonuses", "amount": subtotal * mult})
+	return out
+
+
+func pillar(p: String) -> float:
+	var total := 0.0
+	for part in pillar_breakdown(p):
+		total += part["amount"]
+	return total
+
+
+func dominant_pillars() -> Array[String]:
+	var order: Array[String] = []
+	order.assign(Data.PILLARS)
+	order.sort_custom(func(a: String, b: String) -> bool: return pillar(a) > pillar(b))
+	return order.slice(0, 2)
+
+
+func people_name() -> String:
+	var top := dominant_pillars()
+	var pair := top.duplicate()
+	pair.sort()
+	var name_: String = Data.PEOPLE_PAIR["|".join(pair)]
+	# Place: the most recently held wonder, else the richest held site, else the first camp.
+	var place := "the First Camp"
+	var best := -1
+	for s in settlements:
+		if s["site"] >= 0:
+			var info: Dictionary = Data.SITE_KINDS[map.sites[s["site"]]["kind"]]
+			if info["ring"] >= best:
+				best = info["ring"]
+				place = info["place"]
+	return "%s of %s" % [name_, place]
 
 
 # --- Queries ---
 
-func production() -> Dictionary:
-	var f := Data.FORAGE_FOOD + stat("food_flat")
-	var m := Data.FORAGE_MATERIALS + stat("materials_flat")
+func keyword_count(keyword: String) -> int:
+	return keyword_members(keyword).size()
+
+
+func keyword_members(keyword: String) -> Array[String]:
+	var out: Array[String] = []
 	for s in settlements:
-		if s["site"] < 0:
-			continue
-		var site: Dictionary = map.sites[s["site"]]
-		var kind: String = site["kind"]
-		var info: Dictionary = Data.SITE_KINDS[kind]
-		var k := float(site["richness"]) * (1.0 + stat("yield_" + kind))
-		f += float(info["food"]) * k
-		m += float(info["materials"]) * k
-	var workers := Data.WORKER_BASE + Data.WORKER_PER_POP * population
-	return {
-		"food": f * workers * (1.0 + stat("food_mult")),
-		"materials": m * workers * (1.0 + stat("materials_mult")),
-	}
-
-
-## Most food the stores can hold; the rest spoils. Storage-tagged buildings and cards raise it.
-func food_cap() -> float:
-	return Data.FOOD_CAP_BASE + Data.FOOD_CAP_PER_STORAGE * float(tags.get("storage", 0))
-
-
-func food_upkeep() -> float:
-	return population * Data.UPKEEP_PER_POP * (1.0 + population / Data.UPKEEP_CROWDING) * maxf(0.2, 1.0 + stat("upkeep_mult"))
-
-
-func might() -> float:
-	return maxf(0.0, population * Data.MIGHT_PER_POP + stat("might"))
-
-
-func defence() -> float:
-	return maxf(0.0, Data.DEFENCE_BASE + stat("defence"))
-
-
-func threat_for_year(y: int) -> String:
-	return Data.THREAT_SCHEDULE.get(y, "")
-
-
-func upcoming_threats() -> Array:
-	var out: Array = []
-	var from := year + 1 if phase == Phase.WINTER else year
-	for y in range(from, Data.YEARS + 1):
-		var id := threat_for_year(y)
-		if id != "":
-			out.append({"year": y, "id": id})
+		for slot in s["slots"]:
+			if Data.BUILDINGS[slot["building"]]["keyword"] == keyword:
+				out.append(Data.BUILDINGS[slot["building"]]["name"])
 	return out
 
 
-func building_cost(building_id: String) -> float:
-	var base: float = Data.BUILDINGS[building_id]["cost"]["materials"]
-	return base * maxf(0.3, 1.0 + stat("build_cost_mult"))
+## Sum of building levels with the keyword (what per_keyword effects scale with).
+func keyword_levels(keyword: String) -> int:
+	var n := 0
+	for s in settlements:
+		for slot in s["slots"]:
+			if Data.BUILDINGS[slot["building"]]["keyword"] == keyword:
+				n += slot["level"]
+	return n
 
 
-func can_build(building_id: String, settlement_idx: int) -> bool:
-	if phase != Phase.GROWTH or not Data.BUILDINGS.has(building_id):
-		return false
-	if settlement_idx < 0 or settlement_idx >= settlements.size():
-		return false
-	var b: Dictionary = Data.BUILDINGS[building_id]
-	var s := settlements[settlement_idx]
-	var is_capital: bool = s["kind"] == "capital"
-	var where: String = b["where"]
-	if where == "capital" and not is_capital:
-		return false
-	if where == "outpost" and is_capital:
-		return false
-	if building_id in s["buildings"]:
-		return false
-	if s["buildings"].size() >= (Data.CAPITAL_SLOTS if is_capital else Data.OUTPOST_SLOTS):
-		return false
-	if b.get("locked", false) and not unlocked.has(building_id):
-		return false
-	var req: Dictionary = b.get("requires_tags", {})
-	for t: String in req:
-		if int(tags.get(t, 0)) < int(req[t]):
-			return false
-	return materials >= building_cost(building_id)
+func site_count(kind: String) -> int:
+	var n := 0
+	for s in settlements:
+		if s["site"] >= 0 and map.sites[s["site"]]["kind"] == kind:
+			n += 1
+	return n
+
+
+func wonder_count() -> int:
+	var n := 0
+	for s in settlements:
+		if s["site"] >= 0 and Data.SITE_KINDS[map.sites[s["site"]]["kind"]].get("wonder", false):
+			n += 1
+	return n
+
+
+func winter_for_year(y: int) -> String:
+	return Data.SCHEDULE[y]
+
+
+func winter_needed(y: int) -> float:
+	var w: Dictionary = Data.WINTERS[Data.SCHEDULE[y]]
+	if w["major"]:
+		return w["strength"]
+	return w["strength"] * (1.0 + Data.MINOR_SCALE * (y - 1))
+
+
+func winter_weights(winter_id: String) -> Dictionary:
+	var out := {}
+	for p in Data.PILLARS:
+		var w: float = Data.WINTERS[winter_id]["weights"][p]
+		w += stat("weight_" + p) + stat("weight_%s_in_%s" % [p, winter_id])
+		out[p] = maxf(w, 0.0)
+	return out
+
+
+func winter_score(winter_id: String) -> float:
+	var weights := winter_weights(winter_id)
+	var total := 0.0
+	for p in Data.PILLARS:
+		total += pillar(p) * weights[p]
+	return total
+
+
+func timeline() -> Array[Dictionary]:
+	var out: Array[Dictionary] = []
+	for y in range(1, Data.YEARS + 1):
+		var id: String = Data.SCHEDULE[y]
+		out.append({"year": y, "winter_id": id, "major": Data.WINTERS[id]["major"],
+			"founding_after": (y + 1) in Data.FOUNDING_YEARS})
+	return out
+
+
+## Year of the next founding after the current year, 0 if none left.
+func next_founding_year() -> int:
+	for y in Data.FOUNDING_YEARS:
+		if y > year:
+			return y
+	return 0
+
+
+func capital_slots() -> int:
+	return Data.CAPITAL_SLOTS
+
+
+func slot_capacity(settlement_idx: int) -> int:
+	return Data.CAPITAL_SLOTS if settlements[settlement_idx]["site"] < 0 else 1
+
+
+func settlement_name(settlement_idx: int) -> String:
+	var s: Dictionary = settlements[settlement_idx]
+	return "Capital" if s["site"] < 0 else Data.SITE_KINDS[map.sites[s["site"]]["kind"]]["name"]
+
+
+func is_unlocked(building_id: String) -> bool:
+	var req: String = Data.BUILDINGS[building_id]["requires"]
+	return req == "" or req in cards
 
 
 func buildable(settlement_idx: int) -> Array[String]:
 	var out: Array[String] = []
-	for bid: String in Data.BUILDINGS:
-		if can_build(bid, settlement_idx):
-			out.append(bid)
+	var s: Dictionary = settlements[settlement_idx]
+	if s["slots"].size() >= slot_capacity(settlement_idx):
+		return out
+	var here: String = "capital" if s["site"] < 0 else map.sites[s["site"]]["kind"]
+	for id in Data.BUILDINGS:
+		var b: Dictionary = Data.BUILDINGS[id]
+		if here not in b["where"] or not is_unlocked(id):
+			continue
+		var owned := false
+		for slot in s["slots"]:
+			owned = owned or slot["building"] == id
+		if not owned:
+			out.append(id)
 	return out
 
 
-func outpost_count() -> int:
-	return settlements.size() - 1
-
-
-func outpost_cost() -> float:
-	var c := Data.OUTPOST_BASE_COST * (1.0 + Data.OUTPOST_COST_STEP * outpost_count())
-	return c * maxf(0.3, 1.0 + stat("outpost_cost_mult"))
-
-
-func site_in_range(site_idx: int) -> bool:
-	var cell: Vector2i = map.sites[site_idx]["cell"]
-	for s in settlements:
-		if Vector2(cell - (s["cell"] as Vector2i)).length() <= Data.OUTPOST_RANGE:
-			return true
-	return false
-
-
-func can_found_outpost(site_idx: int) -> bool:
-	if phase != Phase.GROWTH or site_idx < 0 or site_idx >= map.sites.size():
+func can_upgrade(settlement_idx: int, slot_idx: int) -> bool:
+	if phase != Phase.SPRING or actions_left <= 0:
 		return false
-	if map.sites[site_idx]["claimed"] or not site_in_range(site_idx):
+	if settlement_idx < 0 or settlement_idx >= settlements.size():
 		return false
-	return materials >= outpost_cost()
+	var slots: Array = settlements[settlement_idx]["slots"]
+	return slot_idx >= 0 and slot_idx < slots.size() and slots[slot_idx]["level"] < Data.MAX_LEVEL
 
 
-func lifestyle() -> String:
-	var wander := int(traditions.get("Herders", 0)) + int(traditions.get("Raiders", 0))
-	var settled := int(traditions.get("Farmers", 0)) + int(traditions.get("Builders", 0))
-	if wander + settled == 0:
-		return "foragers"
-	return "nomadic" if wander > settled else "settled"
+func card_text(card_id: String) -> String:
+	return Data.CARDS[card_id]["text"]
 
 
-func people_name() -> String:
-	var ranked: Array = []
-	for t: String in Data.TRADITIONS:
-		if int(traditions.get(t, 0)) > 0:
-			ranked.append(t)
-	if ranked.is_empty():
-		return "the Wandering Foragers of %s" % _region_name()
-	ranked.sort_custom(func(a: String, b: String) -> bool: return int(traditions[a]) > int(traditions[b]))
-	var title: String = Data.PEOPLE_SOLO[ranked[0]]
-	if ranked.size() > 1 and float(traditions[ranked[1]]) >= 0.6 * float(traditions[ranked[0]]):
-		var pair: Array = [ranked[0], ranked[1]]
-		pair.sort()
-		title = Data.PEOPLE_PAIR["|".join(pair)]
-	return "the %s of the %s" % [title, _region_name()]
+# --- Founding ---
+
+## Unclaimed sites linked to the capital or to a claimed site.
+func foundable_sites() -> Array[int]:
+	var out: Array[int] = []
+	for i in map.sites.size():
+		if map.sites[i]["claimed"]:
+			continue
+		var linked := i in map.capital_links
+		for n in map.sites[i]["neighbors"]:
+			linked = linked or map.sites[n]["claimed"]
+		if linked:
+			out.append(i)
+	return out
 
 
-func _region_name() -> String:
-	var votes: Dictionary = {}
-	var radius := 8
-	for y in range(map.capital.y - radius, map.capital.y + radius + 1):
-		for x in range(map.capital.x - radius, map.capital.x + radius + 1):
-			var c := Vector2i(x, y)
-			if map.in_bounds(c):
-				var key := _terrain_key(map.terrain_at(c))
-				if key != "":
-					votes[key] = int(votes.get(key, 0)) + 1
-	for s in settlements:
-		if s["site"] >= 0:
-			var kind: String = map.sites[s["site"]]["kind"]
-			votes[kind] = int(votes.get(kind, 0)) + 25
-	var best := "grass"
-	var best_n := -1
-	for key: String in votes:
-		# Plain grass is the default, so other terrain wins on a lower count.
-		var n := int(votes[key]) * (1 if key == "grass" else 2)
-		if n > best_n:
-			best_n = n
-			best = key
-	return Data.REGION_NAMES[best]
+func found(site_idx: int) -> bool:
+	if phase != Phase.FOUNDING or site_idx not in foundable_sites():
+		return _fail("Cannot found there.")
+	map.sites[site_idx]["claimed"] = true
+	var kind: String = map.sites[site_idx]["kind"]
+	settlements.append({"kind": "outpost", "site": site_idx, "cell": map.sites[site_idx]["cell"], "slots": [] as Array[Dictionary]})
+	_log("Year %d: your people found an outpost at the %s." % [year, Data.SITE_KINDS[kind]["name"]])
+	_enter_spring()
+	return true
 
 
-func _terrain_key(t: int) -> String:
-	match t:
-		RegionMap.Terrain.GRASS: return "grass"
-		RegionMap.Terrain.FOREST: return "forest"
-		RegionMap.Terrain.HILLS: return "hills"
-		RegionMap.Terrain.STEPPE: return "steppe"
-		RegionMap.Terrain.MOUNTAIN: return "mountain"
-		RegionMap.Terrain.SAND: return "sand"
-	return ""
-
-
-# --- Actions ---
+# --- Spring actions ---
 
 func build(building_id: String, settlement_idx: int) -> bool:
-	if not can_build(building_id, settlement_idx):
-		return false
-	materials -= building_cost(building_id)
-	settlements[settlement_idx]["buildings"].append(building_id)
-	_recalc()
-	_log("Built %s." % Data.BUILDINGS[building_id]["name"])
+	if phase != Phase.SPRING or actions_left <= 0:
+		return _fail("No actions left.")
+	if settlement_idx < 0 or settlement_idx >= settlements.size() or building_id not in buildable(settlement_idx):
+		return _fail("Cannot build that here.")
+	settlements[settlement_idx]["slots"].append({"building": building_id, "level": 1})
+	actions_left -= 1
+	_log("Year %d: raised a %s at the %s." % [year, Data.BUILDINGS[building_id]["name"], settlement_name(settlement_idx)])
 	return true
 
 
-func found_outpost(site_idx: int) -> bool:
-	if not can_found_outpost(site_idx):
-		return false
-	materials -= outpost_cost()
-	var site: Dictionary = map.sites[site_idx]
-	site["claimed"] = true
-	settlements.append({"kind": "outpost", "site": site_idx, "cell": site["cell"], "buildings": [] as Array[String]})
-	_recalc()
-	_log("Founded an outpost on the %s." % Data.SITE_KINDS[site["kind"]]["name"].to_lower())
+func upgrade(settlement_idx: int, slot_idx: int) -> bool:
+	if not can_upgrade(settlement_idx, slot_idx):
+		return _fail("Cannot upgrade that.")
+	var slot: Dictionary = settlements[settlement_idx]["slots"][slot_idx]
+	slot["level"] += 1
+	actions_left -= 1
+	_log("Year %d: the %s at the %s grows to level %s." % [year, Data.BUILDINGS[slot["building"]]["name"], settlement_name(settlement_idx), _roman(slot["level"])])
 	return true
 
 
-func choose_offer(i: int) -> void:
-	if phase != Phase.AUTUMN or i < 0 or i >= offers.size():
-		return
-	var cid := offers[i]
-	chosen_cards.append(cid)
-	_recalc()
-	_log("Adopted %s." % Data.CARDS[cid]["name"])
-	offers.clear()
-	_resolve_winter()
-
-
-func skip_phase() -> void:
-	if phase == Phase.GROWTH:
-		_begin_autumn()
-	elif phase == Phase.WINTER:
-		_end_winter()
-
-
-func step(dt: float) -> void:
-	if phase == Phase.GROWTH:
-		var d := minf(dt, Data.GROWTH_SECONDS - _phase_time)
-		_grow(d)
-		_phase_time += d
-		phase_progress = _phase_time / Data.GROWTH_SECONDS
-		if _phase_time >= Data.GROWTH_SECONDS:
-			_begin_autumn()
-	elif phase == Phase.WINTER:
-		_phase_time += dt
-		phase_progress = minf(1.0, _phase_time / Data.WINTER_SECONDS)
-		if _phase_time >= Data.WINTER_SECONDS:
-			_end_winter()
-
-
-# --- Internals ---
-
-func _grow(dt: float) -> void:
-	var p := production()
-	food = minf(food + p["food"] * dt, maxf(food, food_cap()))
-	materials += p["materials"] * dt
-	if p["food"] > 0.0 and population < housing:
-		# Growth follows the food surplus: slow while stores can't cover next winter.
-		var cover := clampf(food / (food_upkeep() * Data.GROWTH_FOOD_COVER), 0.0, 1.0)
-		var rate := Data.POP_GROWTH * (1.0 + stat("growth_mult")) * cover
-		population += rate * population * (1.0 - population / float(housing)) * dt
-		population = minf(population, float(housing))
-
-
-func _begin_autumn() -> void:
+func end_spring() -> bool:
+	if phase != Phase.SPRING:
+		return _fail("Not spring.")
 	phase = Phase.AUTUMN
-	phase_progress = 1.0
-	offers = _make_offers()
+	offers.clear()
+	offer_reasons.clear()
+	_make_offers(offers, offer_reasons, false)
+	return true
 
 
-func _end_winter() -> void:
-	if year >= Data.YEARS:
+# --- Autumn ---
+
+func choose_offer(i: int) -> bool:
+	if phase != Phase.AUTUMN or i < 0 or i >= offers.size():
+		return _fail("No such offer.")
+	_take_card(offers[i])
+	offers.clear()
+	offer_reasons.clear()
+	_resolve_winter()
+	return true
+
+
+func choose_bonus(i: int) -> bool:
+	if i < 0 or i >= bonus_offers.size():
+		return _fail("No such bonus.")
+	_take_card(bonus_offers[i])
+	bonus_offers.clear()
+	bonus_offer_reasons.clear()
+	return true
+
+
+func continue_year() -> bool:
+	if phase != Phase.WINTER or not bonus_offers.is_empty():
+		return _fail("Cannot continue yet.")
+	if population <= 0 or (year == Data.YEARS and not winter_report["passed"]):
+		phase = Phase.LOST
+		_log("Your people are no more." if population <= 0 else "The final test is failed.")
+	elif year == Data.YEARS:
 		phase = Phase.WON
-		_log("The people endure. Remember %s." % people_name())
-		return
-	year += 1
-	phase = Phase.GROWTH
-	_phase_time = 0.0
-	phase_progress = 0.0
+		_log("%s endure." % people_name())
+	else:
+		year += 1
+		if year in Data.FOUNDING_YEARS and not foundable_sites().is_empty():
+			phase = Phase.FOUNDING
+		else:
+			_enter_spring()
+	return true
 
 
-func _make_offers() -> Array[String]:
-	var weights: Dictionary = {}
-	for cid: String in Data.CARDS:
-		if cid in chosen_cards:
-			continue
-		var c: Dictionary = Data.CARDS[cid]
-		var w := 1.0 + 2.0 * float(traditions.get(c["tradition"], 0))
-		for t: String in c["tags"]:
-			if Data.SITE_KINDS.has(t) and _holds_site_kind(t):
-				w += 1.0
-		match c["rarity"]:
-			"rare": w *= 0.4
-			"doctrine":
-				w = 0.0 if year < Data.DOCTRINE_MIN_YEAR else w * 0.3
-		if w > 0.0:
-			weights[cid] = w
-	var out: Array[String] = []
-	# One card from a tradition the player has none of (if any remain).
-	var fresh: Dictionary = {}
-	for cid: String in weights:
-		if int(traditions.get(Data.CARDS[cid]["tradition"], 0)) == 0 and Data.CARDS[cid]["rarity"] == "common":
-			fresh[cid] = weights[cid]
-	if not fresh.is_empty():
-		var pick := _weighted_pick(fresh)
-		out.append(pick)
-		weights.erase(pick)
-	var doctrine_taken := false
-	while out.size() < Data.OFFER_COUNT and not weights.is_empty():
-		var pick := _weighted_pick(weights)
-		weights.erase(pick)
-		if Data.CARDS[pick]["rarity"] == "doctrine":
-			if doctrine_taken:
-				continue
-			doctrine_taken = true
-		out.append(pick)
-	# Seeded shuffle (Array.shuffle uses the global RNG, which would make runs unreproducible).
-	for i in range(out.size() - 1, 0, -1):
-		var j := rng.randi_range(0, i)
-		var tmp := out[i]
-		out[i] = out[j]
-		out[j] = tmp
-	return out
-
-
-func _holds_site_kind(kind: String) -> bool:
-	for s in settlements:
-		if s["site"] >= 0 and map.sites[s["site"]]["kind"] == kind:
-			return true
-	return false
-
-
-func _weighted_pick(weights: Dictionary) -> String:
-	var total := 0.0
-	for k: String in weights:
-		total += float(weights[k])
-	var r := rng.randf() * total
-	var last := ""
-	for k: String in weights:
-		last = k
-		r -= float(weights[k])
-		if r <= 0.0:
-			return k
-	return last
+func _take_card(card_id: String) -> void:
+	cards.append(card_id)
+	_log("Year %d: %s." % [year, Data.CARDS[card_id]["name"]])
 
 
 func _resolve_winter() -> void:
+	var id := winter_for_year(year)
+	var w: Dictionary = Data.WINTERS[id]
+	var weights := winter_weights(id)
+	var contributions := {}
+	var score := 0.0
+	for p in Data.PILLARS:
+		contributions[p] = pillar(p) * weights[p]
+		score += contributions[p]
+	var needed := winter_needed(year)
+	var passed := score >= needed
+	var lost := 0 if passed else ceili((needed - score) * Data.LOSS_PER_POINT)
+	population = maxi(population - lost, 0)
+	winter_report = {"year": year, "winter_id": id, "name": w["name"], "score": score, "needed": needed,
+		"weights": weights, "contributions": contributions, "passed": passed, "pop_lost": lost}
 	phase = Phase.WINTER
-	_phase_time = 0.0
-	phase_progress = 0.0
-	var report := {
-		"year": year, "food_needed": food_upkeep(), "food_had": food, "starved": 0,
-		"threat_id": "", "enemy_strength": 0.0, "our_strength": 0.0,
-		"won_fight": false, "losses": [] as Array[String], "loot": 0.0,
-	}
-	winter_report = report
-	var losses: Array[String] = report["losses"]
-
-	var needed: float = report["food_needed"]
-	if food < needed:
-		var shortfall := (needed - food) / needed
-		var dead := minf(population, population * shortfall * Data.STARVE_FACTOR)
-		population -= dead
-		report["starved"] = int(round(dead))
-		starved_total += int(round(dead))
-		losses.append("%d people starved" % int(round(dead)))
-		_log("Famine: %d starved." % int(round(dead)))
-		food = 0.0
-	else:
-		food -= needed
-
-	var tid := threat_for_year(year)
-	if tid != "":
-		_fight(tid, report)
-	if population < 1.0:
-		_lose("The last of the people are gone.")
-	elif phase == Phase.WINTER:
-		_log("Year %d winter passes." % year)
+	_log("Winter %d, %s: %.1f against %.1f. %s" % [year, w["name"], score, needed,
+		"Passed." if passed else "Failed, %d people lost." % lost])
+	if passed and w["major"] and year < Data.YEARS:
+		_make_offers(bonus_offers, bonus_offer_reasons, true)
 
 
-func _fight(tid: String, report: Dictionary) -> void:
-	var th: Dictionary = Data.THREATS[tid]
-	var counters: Dictionary = th["counters"]
-	var ours := might() * float(counters["might"]) + defence() * float(counters["defence"])
-	report["threat_id"] = tid
-	report["enemy_strength"] = th["strength"]
-	report["our_strength"] = ours
-	if ours >= float(th["strength"]):
-		report["won_fight"] = true
-		var spoils: Dictionary = th.get("loot", {})
-		var bonus := stat("loot")
-		var loot_food := maxf(0.0, float(spoils.get("food", 0.0)) + bonus)
-		var loot_mats := maxf(0.0, float(spoils.get("materials", 0.0)) + bonus)
-		report["loot"] = loot_food
-		food = minf(food + loot_food, maxf(food, food_cap()))
-		materials += loot_mats
-		_log("%s driven off%s." % [th["name"], (", %d loot" % int(loot_food)) if loot_food > 0.0 else ""])
-		return
-	var losses: Array[String] = report["losses"]
-	var lost_pop := population * float(th.get("loss_pop", Data.LOSS_POP_FRACTION))
-	population -= lost_pop
-	losses.append("%d people killed" % int(round(lost_pop)))
-	_log("%s wins. %d people killed." % [th["name"], int(round(lost_pop))])
-	var lost_food := food * float(th.get("loss_food", 0.0))
-	if lost_food >= 1.0:
-		food -= lost_food
-		losses.append("%d food was plundered" % int(round(lost_food)))
-	match th["on_loss"]:
-		"outpost":
-			var outposts: Array[int] = []
-			for n in range(1, settlements.size()):
-				outposts.append(n)
-			if not outposts.is_empty():
-				var n: int = outposts[rng.randi_range(0, outposts.size() - 1)]
-				var site: Dictionary = map.sites[settlements[n]["site"]]
-				site["claimed"] = false
-				settlements.remove_at(n)
-				losses.append("an outpost on the %s was lost" % Data.SITE_KINDS[site["kind"]]["name"].to_lower())
-		"building":
-			var held: Array = []
-			for n in settlements.size():
-				for bid: String in settlements[n]["buildings"]:
-					held.append([n, bid])
-			if not held.is_empty():
-				var pick: Array = held[rng.randi_range(0, held.size() - 1)]
-				settlements[pick[0]]["buildings"].erase(pick[1])
-				losses.append("%s was destroyed" % Data.BUILDINGS[pick[1]]["name"])
-	_recalc()
-	for l in losses:
-		_log(l)
-	if year >= Data.YEARS:
-		_lose("The final war band breaks the capital.")
+# --- Spring growth ---
+
+func _enter_spring() -> void:
+	phase = Phase.SPRING
+	actions_left = Data.ACTIONS_PER_SPRING
+	growth_report = _growth()
+	population += growth_report["total"]
+	if growth_report["total"] > 0:
+		_log("Year %d: the people grow by %d." % [year, growth_report["total"]])
 
 
-func _lose(why: String) -> void:
-	phase = Phase.LOST
-	_log(why)
+func _growth() -> Dictionary:
+	var raw := {}
+	var sum := 0.0
+	for p in Data.PILLARS:
+		raw[p] = pillar(p) * Data.GROWTH_PER_POINT * (1.0 + stat("growth_" + p))
+		sum += raw[p]
+	# Whole people per pillar, largest remainders get the leftover so parts add up to the total.
+	var total := roundi(sum)
+	var amounts := {}
+	var given := 0
+	for p in Data.PILLARS:
+		amounts[p] = floori(raw[p])
+		given += amounts[p]
+	var order: Array[String] = []
+	order.assign(Data.PILLARS)
+	order.sort_custom(func(a: String, b: String) -> bool: return raw[a] - floorf(raw[a]) > raw[b] - floorf(raw[b]))
+	var i := 0
+	while given < total:
+		amounts[order[i % 4]] += 1
+		given += 1
+		i += 1
+	var parts: Array[Dictionary] = []
+	for p in Data.PILLARS:
+		if amounts[p] > 0:
+			parts.append({"pillar": p, "amount": amounts[p], "text": "+%d %s" % [amounts[p], Data.GROWTH_TEXT[p]]})
+	return {"total": total, "parts": parts}
 
 
-func _log(msg: String) -> void:
-	log.append("Year %d: %s" % [year, msg])
+# --- Offers ---
+
+func requirements_met(req: Dictionary) -> bool:
+	for k in req:
+		if k in Data.PILLARS:
+			if pillar(k) < req[k]:
+				return false
+		elif k == "keyword":
+			if keyword_count(req["keyword"]) < req.get("count", 1):
+				return false
+		elif k == "site":
+			if site_count(req["site"]) == 0:
+				return false
+	return true
+
+
+func _card_weight(id: String) -> float:
+	var c: Dictionary = Data.CARDS[id]
+	var w: float = {"common": 10.0, "rare": 4.0, "epic": Data.EPIC_WEIGHT}[c["rarity"]]
+	var top := dominant_pillars()
+	var pil: String = c["pillar"]
+	if pil != "" and pil == top[0]:
+		w *= 3.0
+	elif pil != "" and pil == top[1]:
+		w *= 2.0
+	if c.has("keyword") and keyword_count(c["keyword"]) > 0:
+		w *= 1.0 + minf(keyword_count(c["keyword"]), 3)
+	if c.has("site") and site_count(c["site"]) > 0:
+		w *= 3.0
+	return w
+
+
+func _pool(bonus: bool) -> Array[String]:
+	var out: Array[String] = []
+	for id in Data.CARDS:
+		var c: Dictionary = Data.CARDS[id]
+		if id in cards or not requirements_met(c.get("requires", {})):
+			continue
+		if bonus and c["rarity"] == "common":
+			continue
+		out.append(id)
+	return out
+
+
+func _make_offers(into: Array[String], reasons: Array[String], bonus: bool) -> void:
+	var pool := _pool(bonus)
+	var top := dominant_pillars()[0]
+	into.clear()
+	reasons.clear()
+	while into.size() < Data.OFFER_COUNT and not pool.is_empty():
+		var pick := _weighted_pick(pool)
+		into.append(pick)
+		pool.erase(pick)
+	# At least one offer outside the strongest pillar.
+	var off_top := false
+	for id in into:
+		off_top = off_top or Data.CARDS[id]["pillar"] != top
+	if not off_top and not into.is_empty():
+		var alt: Array[String] = []
+		for id in pool:
+			if Data.CARDS[id]["pillar"] != top:
+				alt.append(id)
+		if not alt.is_empty():
+			into[into.size() - 1] = _weighted_pick(alt)
+	for id in into:
+		reasons.append(offer_reason(id))
+
+
+func _weighted_pick(pool: Array[String]) -> String:
+	var total := 0.0
+	for id in pool:
+		total += _card_weight(id)
+	var r := rng.randf() * total
+	for id in pool:
+		r -= _card_weight(id)
+		if r <= 0.0:
+			return id
+	return pool[pool.size() - 1]
+
+
+func offer_reason(id: String) -> String:
+	var c: Dictionary = Data.CARDS[id]
+	var req: Dictionary = c.get("requires", {})
+	var held: Array[String] = []
+	for k in req:
+		if k in Data.PILLARS:
+			held.append(Data.PILLAR_NAMES[k])
+	if held.size() == 2:
+		return "you hold %s and %s" % [held[0], held[1]]
+	if req.has("site"):
+		return "you hold %s" % Data.SITE_KINDS[req["site"]]["name"]
+	if c.has("keyword") and keyword_count(c["keyword"]) > 0:
+		var n := keyword_count(c["keyword"])
+		return "you own %d %s building%s" % [n, c["keyword"], "" if n == 1 else "s"]
+	if c.has("site") and site_count(c["site"]) > 0:
+		return "you hold %s" % Data.SITE_KINDS[c["site"]]["name"]
+	var top := dominant_pillars()
+	if c["pillar"] != "" and c["pillar"] == top[0]:
+		return "%s is your strongest pillar" % Data.PILLAR_NAMES[c["pillar"]]
+	if c["pillar"] != "" and c["pillar"] == top[1]:
+		return "%s is your second strongest pillar" % Data.PILLAR_NAMES[c["pillar"]]
+	return "a new path"
+
+
+# --- Helpers ---
+
+func _fail(msg: String) -> bool:
+	last_error = msg
+	return false
+
+
+func _log(line: String) -> void:
+	log.append(line)
+
+
+func _roman(level: int) -> String:
+	return ["", "I", "II", "III"][level]
