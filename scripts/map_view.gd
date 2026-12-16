@@ -49,7 +49,7 @@ func setup(g: Game) -> void:
 			var c: Color = TERRAIN_COLORS[game.map.terrain_at(Vector2i(x, y))]
 			# Light per-tile variation so large areas are not flat.
 			var n := float((x * 73856093) ^ (y * 19349663)) / 1000.0
-			c = c.lightened(0.04 * (sin(n) )) 
+			c = c.lightened(0.04 * sin(n))
 			img.set_pixel(x, y, c)
 	_texture = ImageTexture.create_from_image(img)
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
