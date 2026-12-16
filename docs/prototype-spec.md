@@ -53,6 +53,7 @@ traditions: Dictionary    tradition -> count
 chosen_cards: Array[String]
 offers: Array[String]     only meaningful in AUTUMN
 winter_report: Dictionary {year, food_needed, food_had, starved, threat_id ("" if none), enemy_strength, our_strength, won_fight, losses: Array[String], loot}
+starved_total: int        people lost to famine this run
 log: Array[String]        human-readable events, newest last
 ```
 
@@ -61,6 +62,7 @@ log: Array[String]        human-readable events, newest last
 ```
 production() -> Dictionary        {food: per second, materials: per second}
 food_upkeep() -> float            food the population eats at winter
+food_cap() -> float               max stored food, the rest spoils
 might() -> float, defence() -> float
 threat_for_year(y) -> String      "" if none
 upcoming_threats() -> Array       [{year, id}] for the remaining years
@@ -92,9 +94,14 @@ step(dt) -> void
 ## Economy (first numbers, tune via autoplay)
 
 - Each settlement yields from its site kind times richness, plus building bonuses, times modifiers.
-- Population grows toward `housing` while food income is positive. More population raises production a little (workers) and raises `food_upkeep` (1 food per person per winter, times modifiers).
-- Winter food check: if `food < food_upkeep`, lose population proportional to the shortfall; food goes to max(0, food - upkeep).
-- Military check: `our_strength = might + defence` weighted by the threat's profile (e.g. raiders are countered by defence, wolves by might). Win: maybe loot. Lose: lose population and possibly a random outpost or building. The capital falls (LOST) only if the final threat wins or population hits 0.
+- Population grows toward `housing`, but the growth rate is scaled by food cover: `clamp(food / food_upkeep, 0, 1)`. A tribe whose stores cannot cover next winter grows slowly or not at all.
+- `food_upkeep() = pop * UPKEEP_PER_POP * (1 + pop / UPKEEP_CROWDING) * upkeep_mult`. Cost per head rises with size, so growth is never free.
+- `food_cap() = FOOD_CAP_BASE + FOOD_CAP_PER_STORAGE * tags["storage"]`. Food above the cap spoils (production and loot are clamped). Storage-tagged buildings and cards (Granary, Grain Stores, Cisterns, Stone Hall, ...) are how a growing tribe keeps enough stock for winter. A tribe bigger than its cap can feed will starve.
+- Winter food check: if `food < food_upkeep`, lose `shortfall_fraction * STARVE_FACTOR` of the population; food goes to max(0, food - upkeep). `starved_total` (public) sums famine deaths over the run.
+- Military check: `our_strength = might + defence` weighted by the threat's profile (e.g. raiders are countered by defence, wolves by might).
+  - Win: threat `loot` (`{food, materials}`) plus the `loot` stat added to each, food clamped to the cap.
+  - Lose: `loss_pop` fraction of population dies, `loss_food` fraction of stored food is plundered, plus the threat's `on_loss` (lose an outpost or a building). Only the final threat ending in a loss, or population 0, ends the run.
+- Autoplay (`tests/test_autoplay.gd`) is informational: 40 seeds per strategy, reports win rate, avg famine deaths and avg final population. Strategies ending in `-blind` ignore food.
 
 ## Content format (sim/data.gd)
 

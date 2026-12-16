@@ -380,7 +380,12 @@ func _make_offers() -> Array[String]:
 				continue
 			doctrine_taken = true
 		out.append(pick)
-	out.shuffle()
+	# Seeded shuffle (Array.shuffle uses the global RNG, which would make runs unreproducible).
+	for i in range(out.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var tmp := out[i]
+		out[i] = out[j]
+		out[j] = tmp
 	return out
 
 

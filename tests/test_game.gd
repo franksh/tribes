@@ -25,6 +25,11 @@ func _initialize() -> void:
 	test_unknown_stat_rejected()
 	test_content_valid()
 	test_per_tag_and_names()
+	test_food_cap_and_spoilage()
+	test_upkeep_crowding()
+	test_growth_follows_food()
+	test_threat_loot_and_loss_costs()
+	test_starvation_tracked()
 	print("test_game: %d failure(s)" % failures)
 	quit(failures)
 
@@ -189,7 +194,7 @@ func test_win_after_final_year() -> void:
 	var g := Game.new(1)
 	g.year = Data.YEARS
 	_to_autumn(g)
-	g.food = 1000.0
+	g.food = 100000.0
 	g.population = 80.0
 	for cid: String in Data.CARDS:
 		if Data.CARDS[cid]["tradition"] in ["Raiders", "Builders"] and Data.CARDS[cid]["rarity"] != "doctrine":
@@ -256,3 +261,62 @@ func test_per_tag_and_names() -> void:
 	g.chosen_cards.append_array(["seed_corn", "ploughs", "grain_stores", "village_elders"] as Array[String])
 	g._recalc()
 	check(g.lifestyle() == "settled", "farmers outweigh herders: settled")
+
+
+func test_food_cap_and_spoilage() -> void:
+	var g := Game.new(1)
+	var base := g.food_cap()
+	check(is_equal_approx(base, Data.FOOD_CAP_BASE), "base food cap")
+	g.chosen_cards.append("grain_stores")
+	g._recalc()
+	check(is_equal_approx(g.food_cap(), base + Data.FOOD_CAP_PER_STORAGE), "storage tag raises the food cap")
+	g.food = g.food_cap()
+	g.step(20.0)
+	check(g.food <= g.food_cap() + 0.001, "food above the cap spoils")
+
+
+func test_upkeep_crowding() -> void:
+	var g := Game.new(1)
+	g.population = 10.0
+	var per_head_small := g.food_upkeep() / 10.0
+	g.population = 30.0
+	check(g.food_upkeep() / 30.0 > per_head_small * 1.5, "bigger tribes eat more per head")
+
+
+func test_growth_follows_food() -> void:
+	var fed := Game.new(1)
+	var hungry := Game.new(1)
+	for g in [fed, hungry]:
+		g.housing = 40
+		g.population = 10.0
+	fed.food = fed.food_cap()
+	hungry.food = 0.0
+	fed.step(10.0)
+	hungry.step(10.0)
+	check(fed.population - 10.0 > 3.0 * (hungry.population - 10.0), "growth is far slower when stores cannot cover winter")
+
+
+func test_threat_loot_and_loss_costs() -> void:
+	var w := _to_threat_year("raiders")
+	w.population = 20.0
+	w.chosen_cards.append_array(["war_drums", "hit_and_run"] as Array[String])
+	w.settlements[0]["buildings"].append_array(["war_camp", "palisade"] as Array[String])
+	w._recalc()
+	w.materials = 0.0
+	w.food = 200.0
+	w.choose_offer(0)
+	check(w.winter_report["won_fight"] and w.materials >= Data.THREATS["raiders"]["loot"]["materials"], "winning pays the threat's own loot")
+	var l := _to_threat_year("raiders")
+	l.food = 200.0
+	var needed := l.food_upkeep()
+	l.choose_offer(0)
+	var expected := (200.0 - needed) * (1.0 - Data.THREATS["raiders"]["loss_food"])
+	check(not l.winter_report["won_fight"] and absf(l.food - expected) < 1.0, "losing a fight plunders the food stores")
+
+
+func test_starvation_tracked() -> void:
+	var g := _to_threat_year("wolves")
+	g.year = 1
+	g.food = 0.0
+	g.choose_offer(0)
+	check(g.starved_total > 0 and g.starved_total == g.winter_report["starved"], "starved_total counts famine deaths")
