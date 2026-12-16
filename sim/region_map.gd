@@ -66,7 +66,7 @@ func _generate_terrain(seed_value: int) -> void:
 
 
 func _find_capital() -> Vector2i:
-	var centre := Vector2i(width / 2, height / 2)
+	var centre := Vector2i(floori(width / 2.0), floori(height / 2.0))
 	for r in maxi(width, height):
 		for y in range(centre.y - r, centre.y + r + 1):
 			for x in range(centre.x - r, centre.x + r + 1):

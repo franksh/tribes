@@ -16,8 +16,8 @@ const HOUSING_BASE := 12
 const POP_GROWTH := 0.035
 const WORKER_BASE := 0.7
 const WORKER_PER_POP := 0.03
-const FORAGE_FOOD := 0.22
-const FORAGE_MATERIALS := 0.12
+const FORAGE_FOOD := 0.14
+const FORAGE_MATERIALS := 0.3
 const UPKEEP_PER_POP := 1.0
 const STARVE_FACTOR := 0.8
 const MIGHT_PER_POP := 0.15
@@ -42,10 +42,10 @@ const STATS := [
 
 # Per second per richness point.
 const SITE_KINDS := {
-	"forest": {"name": "Forest", "food": 0.03, "materials": 0.26},
-	"river": {"name": "River", "food": 0.34, "materials": 0.0},
-	"hills": {"name": "Hills", "food": 0.0, "materials": 0.22},
-	"steppe": {"name": "Steppe", "food": 0.22, "materials": 0.0},
+	"forest": {"name": "Forest", "food": 0.03, "materials": 0.3},
+	"river": {"name": "River", "food": 0.24, "materials": 0.0},
+	"hills": {"name": "Hills", "food": 0.0, "materials": 0.28},
+	"steppe": {"name": "Steppe", "food": 0.16, "materials": 0.0},
 	"grove": {"name": "Sacred grove", "food": 0.12, "materials": 0.04},
 }
 
@@ -111,8 +111,8 @@ const BUILDINGS := {
 	"war_camp": {
 		"name": "War Camp", "tradition": "Raiders", "cost": {"materials": 25}, "where": "capital",
 		"tags": ["war"],
-		"effects": [{"stat": "might", "add": 4}, {"stat": "housing", "add": 2}],
-		"desc": "+4 might, +2 housing",
+		"effects": [{"stat": "might", "add": 5}, {"stat": "housing", "add": 2}, {"stat": "defence", "add": 1}],
+		"desc": "+5 might, +1 defence, +2 housing",
 	},
 	"plunder_hall": {
 		"name": "Plunder Hall", "tradition": "Raiders", "cost": {"materials": 30}, "where": "capital",
@@ -135,8 +135,8 @@ const BUILDINGS := {
 	"granary": {
 		"name": "Granary", "tradition": "Farmers", "cost": {"materials": 25}, "where": "any",
 		"tags": ["storage"], "requires_tags": {"fields": 1},
-		"effects": [{"stat": "upkeep_mult", "add": -0.1}, {"stat": "housing", "add": 3}],
-		"desc": "-10% winter food upkeep, +3 housing",
+		"effects": [{"stat": "upkeep_mult", "add": -0.1}, {"stat": "housing", "add": 3}, {"stat": "defence", "add": 2}],
+		"desc": "-10% upkeep, +3 housing, +2 defence",
 	},
 	"irrigation_works": {
 		"name": "Irrigation Works", "tradition": "Farmers", "cost": {"materials": 30}, "where": "any",
@@ -220,8 +220,8 @@ const CARDS := {
 	},
 	"war_drums": {
 		"name": "War Drums", "tradition": "Raiders", "tags": ["war"], "rarity": "common",
-		"effects": [{"stat": "might", "add": 2}, {"stat": "might", "per_tag": "war", "add": 1}],
-		"desc": "+2 might, +1 might per war",
+		"effects": [{"stat": "might", "add": 2}, {"stat": "might", "per_tag": "war", "add": 1}, {"stat": "defence", "add": 1}],
+		"desc": "+2 might, +1 might per war, +1 defence",
 	},
 	"hit_and_run": {
 		"name": "Hit and Run", "tradition": "Raiders", "tags": ["mounted"], "rarity": "common",
@@ -239,12 +239,12 @@ const CARDS := {
 	},
 	"ploughs": {
 		"name": "Ox Ploughs", "tradition": "Farmers", "tags": ["fields", "herd"], "rarity": "common",
-		"effects": [{"stat": "food_mult", "add": 0.12}], "desc": "+12% food",
+		"effects": [{"stat": "food_mult", "add": 0.12}, {"stat": "might", "add": 2}], "desc": "+12% food, +2 might",
 	},
 	"grain_stores": {
 		"name": "Grain Stores", "tradition": "Farmers", "tags": ["storage"], "rarity": "common",
-		"effects": [{"stat": "upkeep_mult", "add": -0.1}, {"stat": "housing", "add": 2}],
-		"desc": "-10% winter food upkeep, +2 housing",
+		"effects": [{"stat": "upkeep_mult", "add": -0.1}, {"stat": "housing", "add": 2}, {"stat": "defence", "add": 2}],
+		"desc": "-10% upkeep, +2 housing, +2 defence",
 	},
 	"canal_lore": {
 		"name": "Canal Lore", "tradition": "Farmers", "tags": ["fields", "water"], "rarity": "common",
@@ -258,13 +258,13 @@ const CARDS := {
 	},
 	"village_elders": {
 		"name": "Village Elders", "tradition": "Farmers", "tags": ["storage"], "rarity": "common",
-		"effects": [{"stat": "growth_mult", "add": 0.3}, {"stat": "housing", "add": 3}],
-		"desc": "+30% population growth, +3 housing",
+		"effects": [{"stat": "growth_mult", "add": 0.3}, {"stat": "housing", "add": 3}, {"stat": "might", "add": 2}],
+		"desc": "+30% growth, +3 housing, +2 might",
 	},
 	"harvest_festival": {
 		"name": "Harvest Festival", "tradition": "Farmers", "tags": ["myth", "storage"], "rarity": "rare",
-		"effects": [{"stat": "food_mult", "add": 0.1}, {"stat": "upkeep_mult", "add": -0.1}, {"stat": "growth_mult", "add": 0.2}],
-		"desc": "+10% food, -10% upkeep, +20% growth",
+		"effects": [{"stat": "food_mult", "add": 0.1}, {"stat": "upkeep_mult", "add": -0.1}, {"stat": "growth_mult", "add": 0.2}, {"stat": "might", "add": 3}],
+		"desc": "+10% food, -10% upkeep, +20% growth, +3 might",
 	},
 	# Builders
 	"masons_guild": {
