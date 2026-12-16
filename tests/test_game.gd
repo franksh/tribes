@@ -55,7 +55,7 @@ func test_building_cost_and_effects() -> void:
 	var might0 := g.might()
 	check(g.build("war_camp", 0), "war camp can be built")
 	check(is_equal_approx(g.materials, m0 - 25.0), "war camp costs 25 materials")
-	check(is_equal_approx(g.might() - might0, 5.0), "war camp adds 5 might")
+	check(is_equal_approx(g.might() - might0, 6.0), "war camp adds 6 might")
 	check(g.housing == Data.HOUSING_BASE + 2, "war camp adds 2 housing")
 	check(g.tags.get("war", 0) == 1 and g.traditions.get("Raiders", 0) == 1, "building adds tags and tradition")
 	check(not g.build("war_camp", 0), "cannot build twice in one settlement")

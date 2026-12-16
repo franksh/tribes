@@ -18,8 +18,12 @@ const WORKER_BASE := 0.7
 const WORKER_PER_POP := 0.03
 const FORAGE_FOOD := 0.14
 const FORAGE_MATERIALS := 0.3
-const UPKEEP_PER_POP := 1.0
-const STARVE_FACTOR := 0.8
+const UPKEEP_PER_POP := 2.5
+const UPKEEP_CROWDING := 16.0  # each mouth costs (1 + pop / this) food, so big tribes eat disproportionately
+const FOOD_CAP_BASE := 40.0  # stored food above the cap spoils
+const FOOD_CAP_PER_STORAGE := 22.0  # per storage-tagged building or card
+const GROWTH_FOOD_COVER := 1.0  # growth runs at full speed once stores cover this multiple of winter upkeep
+const STARVE_FACTOR := 1.2
 const MIGHT_PER_POP := 0.25
 const DEFENCE_BASE := 2.0
 const LOSS_POP_FRACTION := 0.2
@@ -71,18 +75,22 @@ const THREATS := {
 	"wolves": {
 		"name": "The Winter Wolves", "desc": "Hungry packs. Beaten by might, walls matter less.",
 		"strength": 7.0, "counters": {"might": 1.0, "defence": 0.5}, "on_loss": "population",
+		"loss_pop": 0.25, "loss_food": 0.3, "loot": {"food": 20.0, "materials": 10.0},
 	},
 	"raiders": {
 		"name": "The Ash Riders", "desc": "Mounted raiders. Strong against walls, weak against cavalry.",
 		"strength": 18.0, "counters": {"might": 0.7, "defence": 0.9}, "on_loss": "outpost",
+		"loss_pop": 0.25, "loss_food": 0.4, "loot": {"food": 30.0, "materials": 30.0},
 	},
 	"ash_chief": {
 		"name": "The Ash Chief's Host", "desc": "A united horde. Needs both spears and walls.",
 		"strength": 30.0, "counters": {"might": 0.8, "defence": 0.8}, "on_loss": "building",
+		"loss_pop": 0.3, "loss_food": 0.4, "loot": {"food": 40.0, "materials": 45.0},
 	},
 	"warband": {
 		"name": "The Bronze King's War Band", "desc": "The final war. Everything you built is tested.",
-		"strength": 44.0, "counters": {"might": 0.8, "defence": 0.8}, "on_loss": "population",
+		"strength": 52.0, "counters": {"might": 0.8, "defence": 0.8}, "on_loss": "population",
+		"loss_pop": 0.3, "loss_food": 0.5, "loot": {"food": 0.0, "materials": 0.0},
 	},
 }
 const THREAT_SCHEDULE := {3: "wolves", 6: "raiders", 9: "ash_chief", 12: "warband"}
@@ -111,8 +119,8 @@ const BUILDINGS := {
 	"war_camp": {
 		"name": "War Camp", "tradition": "Raiders", "cost": {"materials": 25}, "where": "capital",
 		"tags": ["war"],
-		"effects": [{"stat": "might", "add": 5}, {"stat": "housing", "add": 2}, {"stat": "defence", "add": 1}],
-		"desc": "+5 might, +1 defence, +2 housing",
+		"effects": [{"stat": "might", "add": 6}, {"stat": "housing", "add": 2}, {"stat": "defence", "add": 1}],
+		"desc": "+6 might, +1 defence, +2 housing",
 	},
 	"plunder_hall": {
 		"name": "Plunder Hall", "tradition": "Raiders", "cost": {"materials": 30}, "where": "capital",
@@ -129,14 +137,14 @@ const BUILDINGS := {
 	"fields": {
 		"name": "Fields", "tradition": "Farmers", "cost": {"materials": 15}, "where": "any",
 		"tags": ["fields"],
-		"effects": [{"stat": "food_flat", "add": 0.18}, {"stat": "food_mult", "add": 0.05}, {"stat": "might", "add": 1}],
-		"desc": "+0.18 food/s, +5% food, +1 might",
+		"effects": [{"stat": "food_flat", "add": 0.18}, {"stat": "food_mult", "add": 0.05}, {"stat": "might", "add": 2}],
+		"desc": "+0.18 food/s, +5% food, +2 might",
 	},
 	"granary": {
 		"name": "Granary", "tradition": "Farmers", "cost": {"materials": 25}, "where": "any",
 		"tags": ["storage"], "requires_tags": {"fields": 1},
-		"effects": [{"stat": "upkeep_mult", "add": -0.1}, {"stat": "housing", "add": 3}, {"stat": "defence", "add": 2}],
-		"desc": "-10% upkeep, +3 housing, +2 defence",
+		"effects": [{"stat": "upkeep_mult", "add": -0.1}, {"stat": "housing", "add": 3}, {"stat": "defence", "add": 3}],
+		"desc": "-10% upkeep, +3 housing, +3 defence",
 	},
 	"irrigation_works": {
 		"name": "Irrigation Works", "tradition": "Farmers", "cost": {"materials": 30}, "where": "any",
@@ -243,8 +251,8 @@ const CARDS := {
 	},
 	"grain_stores": {
 		"name": "Grain Stores", "tradition": "Farmers", "tags": ["storage"], "rarity": "common",
-		"effects": [{"stat": "upkeep_mult", "add": -0.1}, {"stat": "housing", "add": 2}, {"stat": "defence", "add": 2}],
-		"desc": "-10% upkeep, +2 housing, +2 defence",
+		"effects": [{"stat": "upkeep_mult", "add": -0.1}, {"stat": "housing", "add": 2}, {"stat": "defence", "add": 3}],
+		"desc": "-10% upkeep, +2 housing, +3 defence",
 	},
 	"canal_lore": {
 		"name": "Canal Lore", "tradition": "Farmers", "tags": ["fields", "water"], "rarity": "common",
@@ -258,13 +266,13 @@ const CARDS := {
 	},
 	"village_elders": {
 		"name": "Village Elders", "tradition": "Farmers", "tags": ["storage"], "rarity": "common",
-		"effects": [{"stat": "growth_mult", "add": 0.3}, {"stat": "housing", "add": 3}, {"stat": "might", "add": 2}],
-		"desc": "+30% growth, +3 housing, +2 might",
+		"effects": [{"stat": "growth_mult", "add": 0.3}, {"stat": "housing", "add": 3}, {"stat": "might", "add": 3}],
+		"desc": "+30% growth, +3 housing, +3 might",
 	},
 	"harvest_festival": {
 		"name": "Harvest Festival", "tradition": "Farmers", "tags": ["myth", "storage"], "rarity": "rare",
-		"effects": [{"stat": "food_mult", "add": 0.1}, {"stat": "upkeep_mult", "add": -0.1}, {"stat": "growth_mult", "add": 0.2}, {"stat": "might", "add": 3}],
-		"desc": "+10% food, -10% upkeep, +20% growth, +3 might",
+		"effects": [{"stat": "food_mult", "add": 0.1}, {"stat": "upkeep_mult", "add": -0.1}, {"stat": "growth_mult", "add": 0.2}, {"stat": "might", "add": 4}],
+		"desc": "+10% food, -10% upkeep, +20% growth, +4 might",
 	},
 	# Builders
 	"masons_guild": {

@@ -25,6 +25,7 @@ var winter_report: Dictionary = {}
 @warning_ignore("shadowed_global_identifier")  # name is part of the view contract
 var log: Array[String] = []
 var unlocked: Dictionary = {}
+var starved_total := 0  # people lost to famine over the whole run
 var bad_stats: Array[String] = []  # unknown stat names asked of stat(), a bug if non-empty
 
 var _phase_time := 0.0
@@ -101,8 +102,13 @@ func production() -> Dictionary:
 	}
 
 
+## Most food the stores can hold; the rest spoils. Storage-tagged buildings and cards raise it.
+func food_cap() -> float:
+	return Data.FOOD_CAP_BASE + Data.FOOD_CAP_PER_STORAGE * float(tags.get("storage", 0))
+
+
 func food_upkeep() -> float:
-	return population * Data.UPKEEP_PER_POP * maxf(0.2, 1.0 + stat("upkeep_mult"))
+	return population * Data.UPKEEP_PER_POP * (1.0 + population / Data.UPKEEP_CROWDING) * maxf(0.2, 1.0 + stat("upkeep_mult"))
 
 
 func might() -> float:
@@ -312,10 +318,12 @@ func step(dt: float) -> void:
 
 func _grow(dt: float) -> void:
 	var p := production()
-	food += p["food"] * dt
+	food = minf(food + p["food"] * dt, maxf(food, food_cap()))
 	materials += p["materials"] * dt
 	if p["food"] > 0.0 and population < housing:
-		var rate := Data.POP_GROWTH * (1.0 + stat("growth_mult"))
+		# Growth follows the food surplus: slow while stores can't cover next winter.
+		var cover := clampf(food / (food_upkeep() * Data.GROWTH_FOOD_COVER), 0.0, 1.0)
+		var rate := Data.POP_GROWTH * (1.0 + stat("growth_mult")) * cover
 		population += rate * population * (1.0 - population / float(housing)) * dt
 		population = minf(population, float(housing))
 
@@ -415,6 +423,7 @@ func _resolve_winter() -> void:
 		var dead := minf(population, population * shortfall * Data.STARVE_FACTOR)
 		population -= dead
 		report["starved"] = int(round(dead))
+		starved_total += int(round(dead))
 		losses.append("%d people starved" % int(round(dead)))
 		_log("Famine: %d starved." % int(round(dead)))
 		food = 0.0
@@ -439,17 +448,24 @@ func _fight(tid: String, report: Dictionary) -> void:
 	report["our_strength"] = ours
 	if ours >= float(th["strength"]):
 		report["won_fight"] = true
-		var loot := maxf(0.0, stat("loot"))
-		report["loot"] = loot
-		food += loot
-		materials += loot
-		_log("%s driven off%s." % [th["name"], (", %d loot" % int(loot)) if loot > 0.0 else ""])
+		var spoils: Dictionary = th.get("loot", {})
+		var bonus := stat("loot")
+		var loot_food := maxf(0.0, float(spoils.get("food", 0.0)) + bonus)
+		var loot_mats := maxf(0.0, float(spoils.get("materials", 0.0)) + bonus)
+		report["loot"] = loot_food
+		food = minf(food + loot_food, maxf(food, food_cap()))
+		materials += loot_mats
+		_log("%s driven off%s." % [th["name"], (", %d loot" % int(loot_food)) if loot_food > 0.0 else ""])
 		return
 	var losses: Array[String] = report["losses"]
-	var lost_pop := population * Data.LOSS_POP_FRACTION
+	var lost_pop := population * float(th.get("loss_pop", Data.LOSS_POP_FRACTION))
 	population -= lost_pop
 	losses.append("%d people killed" % int(round(lost_pop)))
 	_log("%s wins. %d people killed." % [th["name"], int(round(lost_pop))])
+	var lost_food := food * float(th.get("loss_food", 0.0))
+	if lost_food >= 1.0:
+		food -= lost_food
+		losses.append("%d food was plundered" % int(round(lost_food)))
 	match th["on_loss"]:
 		"outpost":
 			var outposts: Array[int] = []
