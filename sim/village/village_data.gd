@@ -103,10 +103,10 @@ const FIRST_TOKEN_FRACTION := 0.34
 const POP_PER_FOOD := 20.0     # people eaten per 1 food/min-unit
 const POP_PERIOD := 20.0       # seconds per person at net food +1
 const WORK_RADIUS := 288.0     # resource search radius of a camp/hut
-const FOREST_FULL := 10        # forest tiles in radius for 100% wood
+const FOREST_FULL := 6         # forest tiles in radius for 100% wood
 const BERRY_FULL := 60.0       # berries in radius for 100% food
 const BERRY_PER_SEC := 0.4     # berries eaten per second by a 100% hut
-const CROWD_PENALTY := 0.35    # efficiency divisor term per other camp on the same patch
+const CROWD_PENALTY := 0.2     # efficiency divisor term per other camp on the same patch
 const BERRY_START := 30.0      # berries per bush
 
 # --- Placement ---
@@ -122,7 +122,8 @@ const SIGHT := 320.0
 const GARRISON_RING := 72.0
 const FIRST_FILL_TIME := 8.0
 const REFILL_TIME := 20.0
-const MIN_VILLAGERS := 5       # garrisons only convert villagers above this count
+const MIN_VILLAGERS_TC := 14   # the Town Centre garrison only fills once the village is bigger
+const MIN_VILLAGERS := 8       # garrisons only convert villagers above this count
 const BUILDING_DMG_RANGED := 0.5
 const ARMOR_HP := 0.25         # hp bonus per armour level
 const ARMOR_DR := 0.2          # damage taken divided by (1 + this * armour level)

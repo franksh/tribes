@@ -48,6 +48,8 @@ class Building extends RefCounted:
 	var garrison: Array[int] = []  ## slot -> unit id, -1 = empty
 	var refill_timer := -1.0
 	var filled_once := false
+	var potential := 1.0         ## econ: best case efficiency with full staffing
+	var exhausted := false       ## econ: its resource has run out (workers leave)
 	var parent_id := -1          ## support buildings: the major building they belong to
 
 	func garrison_alive() -> int:
@@ -117,6 +119,7 @@ var _earned: Array[int] = [0, 0]
 var _pop_progress: Array[float] = [0.0, 0.0]
 var _eco: Array[Dictionary] = [{}, {}]
 var _dead: Array[int] = []
+var _prefer: Array[String] = ["wood", "wood"]  # resource idle villagers are sent to first
 
 
 func _init(seed_value: int = 1, rival_ai: bool = true) -> void:
@@ -488,7 +491,7 @@ func _crowd(b: Building, res: String) -> float:
 	var others := 0
 	for o: Building in buildings.values():
 		if o != b and not o.constructing and _def(o.type)["res"].values().has(res) \
-				and o.pos.distance_to(b.pos) < Data.WORK_RADIUS * 1.5:
+				and o.pos.distance_to(b.pos) < Data.WORK_RADIUS * 0.9:
 			others += 1
 	return 1.0 / (1.0 + Data.CROWD_PENALTY * others)
 
@@ -503,16 +506,20 @@ func _update_efficiencies(owner: int) -> void:
 		if not (d["produces"] as Dictionary).is_empty():
 			var staff: float = minf(1.0, float(b.workers) / Data.WORKERS_PER_BUILDING)
 			var sum := 0.0
+			var prod_factor := 0.0
 			for r: String in d["produces"]:
 				var f := 1.0
 				if (d["res"] as Dictionary).has(r):
 					var rs: String = d["res"][r]
 					f = _line_factor(b, rs) * _crowd(b, rs)
+				prod_factor = maxf(prod_factor, f)
 				var e := staff * f
 				b.line_eff[r] = e
 				prod[r] += float(d["produces"][r]) * e
 				sum += e
 			b.efficiency = sum / (d["produces"] as Dictionary).size()
+			b.exhausted = prod_factor < 0.15
+			b.potential = prod_factor
 		elif d["cls"] == "major":
 			upkeep += b.level
 		elif d["cls"] == "support":
@@ -635,9 +642,23 @@ func _assign_workers(owner: int) -> void:
 			if pick == null:
 				break
 			_set_job(pick, b.id, counts)
-	var econ := _econ_buildings(owner)
+	var econ: Array[Building] = []
+	for b in _econ_buildings(owner):
+		if b.exhausted:
+			for u in vs:
+				if u.job == b.id:
+					u.job = -1
+					u.arrived = false
+					counts[b.id] = int(counts.get(b.id, 0)) - 1
+		else:
+			econ.append(b)
 	if econ.is_empty():
 		return
+	if food_net(owner) < 0.1:
+		_prefer[owner] = "food"
+	elif food_net(owner) > 0.5:
+		_prefer[owner] = "wood"
+	var prefer: String = _prefer[owner]
 	for u in vs:
 		if u.job == -1:
 			var pick: Building = null
@@ -646,26 +667,18 @@ func _assign_workers(owner: int) -> void:
 				var c := int(counts.get(b.id, 0))
 				if c >= Data.WORKERS_PER_BUILDING:
 					continue
-				var score := c * 1000.0 + u.pos.distance_to(b.pos)
+				var score := _staff_score(b, c, prefer) + u.pos.distance_to(b.pos) * 0.1
 				if score < best:
 					best = score
 					pick = b
 			if pick != null:
 				_set_job(u, pick.id, counts)
-	# Rebalance: move one villager from the fullest to the emptiest building.
-	var hi: Building = null
-	var lo: Building = null
-	for b in econ:
-		var c := int(counts.get(b.id, 0))
-		if hi == null or c > int(counts.get(hi.id, 0)):
-			hi = b
-		if c < Data.WORKERS_PER_BUILDING and (lo == null or c < int(counts.get(lo.id, 0))):
-			lo = b
-	if hi != null and lo != null and int(counts.get(hi.id, 0)) - int(counts.get(lo.id, 0)) >= 2:
-		for u in vs:
-			if u.job == hi.id:
-				_set_job(u, lo.id, counts)
-				break
+
+
+## Lower is better: fill buildings of the wanted resource, fuller ones first.
+func _staff_score(b: Building, count: int, prefer: String) -> float:
+	var wanted: bool = (_def(b.type)["produces"] as Dictionary).has(prefer)
+	return (Data.WORKERS_PER_BUILDING - count) * 1000.0 + (0.0 if wanted else 5000.0) + (1.0 - b.potential) * 2000.0 + b.id * 0.01
 
 
 func _set_job(u: Unit, id: int, counts: Dictionary) -> void:
@@ -961,8 +974,9 @@ func _finish_dead() -> void:
 
 # --- Garrisons and makeup ---
 
-func _can_refill(owner: int) -> bool:
-	return food_net(owner) > 0.0 and villager_count(owner) > Data.MIN_VILLAGERS
+func _can_refill(b: Building) -> bool:
+	var need: int = Data.MIN_VILLAGERS_TC if b.type == "town_centre" else Data.MIN_VILLAGERS
+	return food_net(b.owner) > 0.0 and villager_count(b.owner) > need
 
 
 func _update_garrisons(dt: float) -> void:
@@ -975,7 +989,7 @@ func _update_garrisons(dt: float) -> void:
 			continue
 		if b.refill_timer < 0.0:
 			b.refill_timer = Data.REFILL_TIME if b.filled_once else Data.FIRST_FILL_TIME
-		if not _can_refill(b.owner):
+		if not _can_refill(b):
 			continue
 		b.refill_timer -= dt
 		if b.refill_timer <= 0.0:

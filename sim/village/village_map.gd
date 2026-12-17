@@ -34,8 +34,8 @@ func _init(seed_value: int = 1) -> void:
 	_blobs(Data.Terrain.MOUNTAIN, 4, 1.0, 2.2)
 	_blobs(Data.Terrain.WATER, 2, 1.5, 3.0, (width >> 1) - 3)
 	# Guarantee wood near the start.
-	_blob(Data.Terrain.FOREST, Vector2(left.x + 1, sy - 4.5), 2.6, width)
-	_blob(Data.Terrain.FOREST, Vector2(left.x + 2, sy + 4.5), 2.6, width)
+	_blob(Data.Terrain.FOREST, Vector2(left.x + 1, sy - 4.5), 3.3, width)
+	_blob(Data.Terrain.FOREST, Vector2(left.x + 2, sy + 4.5), 3.3, width)
 	for x in range((width >> 1), width):
 		for y in height:
 			tiles[y * width + x] = tiles[y * width + mirror_x(x)]

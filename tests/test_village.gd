@@ -314,7 +314,7 @@ func test_tc_needs_defenders_dead_and_wins() -> void:
 	g._dead.append(def.id)
 	g._finish_dead()
 	check(g._attackable(tc), "undefended Town Centre can be attacked")
-	var camp := g.spawn_building(0, "war_camp", tc.pos + Vector2(-600, 0), true)
+	var camp := g.spawn_building(0, "war_camp", tc.pos + Vector2(-400, 0), true)
 	for i in 4:
 		var k := g.spawn_unit(0, "knight", camp.pos)
 		k.home = camp.id

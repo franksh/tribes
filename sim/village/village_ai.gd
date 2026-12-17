@@ -5,9 +5,10 @@ extends RefCounted
 const Data = preload("res://sim/village/village_data.gd")
 
 const OPENING: Array[String] = ["berry_hut", "lumber_camp", "house", "outpost", "watchtower", "major", "war_camp"]
-const CYCLE: Array[String] = ["lumber_camp", "house", "war_camp", "farm", "outpost", "war_camp", "upgrade", "house", "lumber_camp", "war_camp", "watchtower"]
+const CYCLE: Array[String] = ["lumber_camp", "house", "farm", "lumber_camp", "war_camp", "house", "outpost", "lumber_camp", "upgrade", "farm", "war_camp", "house", "watchtower", "lumber_camp"]
 const THINK_PERIOD := 2.0
 const SAMPLES := 14
+const MIN_VILLAGERS_TO_EXPAND := 10
 
 var game
 var owner := 1
@@ -31,6 +32,9 @@ func step(dt: float) -> void:
 	if _timer > 0.0:
 		return
 	_timer = THINK_PERIOD
+	for b in game.buildings_of(owner, "berry_hut"):
+		if b.exhausted:
+			game.demolish(owner, b.id)
 	var goal := _goal()
 	if _try(goal):
 		if goal == _scheduled():
@@ -45,6 +49,8 @@ func step(dt: float) -> void:
 
 ## True when the only thing missing is tokens (keep waiting, do not skip the step).
 func _short(goal: String) -> bool:
+	if goal in ["outpost", "war_camp", "watchtower"] and game.villager_count(owner) < MIN_VILLAGERS_TO_EXPAND:
+		return true  # soldiers come out of the villagers: grow the village first
 	var cost := 2.0 if goal == "major" else (1.0 if goal == "upgrade" else float(Data.BUILDINGS[goal]["cost"]))
 	return float(game.tokens[owner]) < cost
 
@@ -70,7 +76,7 @@ func _try(goal: String) -> bool:
 		"upgrade":
 			return _try_upgrade()
 	var enemy_tc = game.town_centre(enemy)
-	if enemy_tc == null:
+	if enemy_tc == null or _short(goal) and goal != "farm":
 		return false
 	var pos := _best_spot(goal)
 	if pos == Vector2.INF:
@@ -83,7 +89,7 @@ func _try(goal: String) -> bool:
 
 
 func _wood_ok(extra_upkeep: float) -> bool:
-	return float(game.wood_net(owner)) - extra_upkeep >= 0.0
+	return float(game.wood_net(owner)) - extra_upkeep >= 0.5
 
 
 func _try_major() -> bool:
