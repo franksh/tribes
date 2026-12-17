@@ -31,7 +31,7 @@ const SITE_LABEL := {
 const BUILDINGS := {
 	"town_centre": {"name": "Town Centre", "cls": "home", "cost": 0.0, "upkeep": 0, "garrison": 4,
 		"radius": 512.0, "stance": "defensive", "site": "", "hp": 500.0, "build_time": 1.0,
-		"produces": {"wood": 1.0, "food": 1.0}, "res": {"wood": "trees", "food": "berries"}, "housing": 8},
+		"produces": {"wood": 1.0, "food": 1.0}, "res": {"wood": "trees", "food": "berries"}, "housing": 10},
 	"lumber_camp": {"name": "Lumber Camp", "cls": "econ", "cost": 1.0, "upkeep": 0, "garrison": 0,
 		"radius": 0.0, "stance": "none", "site": "", "hp": 100.0, "build_time": 10.0,
 		"produces": {"wood": 1.0}, "res": {"wood": "trees"}, "housing": 0},
@@ -43,7 +43,7 @@ const BUILDINGS := {
 		"produces": {"food": 1.0}, "res": {}, "housing": 0},
 	"house": {"name": "House", "cls": "home", "cost": 1.0, "upkeep": 0, "garrison": 0,
 		"radius": 0.0, "stance": "none", "site": "", "hp": 100.0, "build_time": 10.0,
-		"produces": {}, "res": {}, "housing": 4},
+		"produces": {}, "res": {}, "housing": 5},
 	"watchtower": {"name": "Watchtower", "cls": "mil", "cost": 0.5, "upkeep": 0, "garrison": 2,
 		"radius": 192.0, "stance": "defensive", "site": "", "hp": 150.0, "build_time": 8.0,
 		"produces": {}, "res": {}, "housing": 0},
@@ -93,20 +93,21 @@ const UNITS := {
 
 # --- Economy ---
 const START_VILLAGERS := 6
+const START_TOKENS := 2.0     # enough to place the first two economy buildings right away
 const WORKERS_PER_BUILDING := 5
 const BUILDERS_MAX := 3
 const ECON_DT := 0.5
 ## Seconds of net +1 wood needed per token.
-const TOKEN_SECONDS := 60.0
+const TOKEN_SECONDS := 45.0
 ## The very first token needs only this fraction of a meter (~20s at net +1).
 const FIRST_TOKEN_FRACTION := 0.34
 const POP_PER_FOOD := 20.0     # people eaten per 1 food/min-unit
-const POP_PERIOD := 20.0       # seconds per person at net food +1
+const POP_PERIOD := 12.0       # seconds per person at net food +1
 const WORK_RADIUS := 288.0     # resource search radius of a camp/hut
-const FOREST_FULL := 6         # forest tiles in radius for 100% wood
+const FOREST_FULL := 3         # forest tiles in radius for 100% wood
 const BERRY_FULL := 60.0       # berries in radius for 100% food
 const BERRY_PER_SEC := 0.4     # berries eaten per second by a 100% hut
-const CROWD_PENALTY := 0.2     # efficiency divisor term per other camp on the same patch
+const CROWD_PENALTY := 0.1     # efficiency divisor term per other camp on the same patch
 const BERRY_START := 30.0      # berries per bush
 
 # --- Placement ---

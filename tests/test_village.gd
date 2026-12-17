@@ -96,6 +96,7 @@ func test_place_reasons() -> void:
 	var g := _g()
 	var tc := g.town_centre(0)
 	var p := _spot(g, "house")
+	g.tokens[0] = 0.0
 	check(g.can_place(0, "house", p) == "not enough tokens", "no tokens reason")
 	g.tokens[0] = 5.0
 	check(g.can_place(0, "house", p) == "", "house placeable")
@@ -127,7 +128,7 @@ func test_construction_needs_villagers() -> void:
 	check(g.buildings[id].progress == 0.0, "no progress before a builder arrives")
 	_run(g, 30.0)
 	check(not g.buildings[id].constructing, "house completes once villagers walk there")
-	check(g.housing(0) == 12, "house raises housing cap")
+	check(g.housing(0) == 15, "house raises housing cap")
 
 
 func _done(g: Game, owner: int, type: String, pos: Vector2) -> Game.Building:

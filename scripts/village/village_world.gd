@@ -205,6 +205,8 @@ func _draw_building(b) -> void:
 	draw_texture_rect(tex, r, false, tint)
 	var bottom := r.end.y
 	var cx: float = b.pos.x
+	if b.type == "town_centre" and b.owner == 0:
+		_draw_growth(b, r)
 	if b.constructing:
 		_bar(Vector2(cx - 24, bottom - 4), 48.0, b.progress, Color(0.95, 0.8, 0.2))
 		return
@@ -232,6 +234,24 @@ func _draw_building(b) -> void:
 				draw_circle(c, 3.5, OWNER_COLORS[b.owner])
 			else:
 				draw_arc(c, 3.5, 0, TAU, 8, Color(0.9, 0.9, 0.9, 0.7), 1.0)
+
+
+func _draw_growth(b, r: Rect2) -> void:
+	var st: Dictionary = game.pop_status(0)
+	var pos := Vector2(b.pos.x - 40.0, r.end.y + 6.0)
+	var text := ""
+	var col := Color(0.5, 0.85, 1.0)
+	match st["state"]:
+		"growing":
+			text = "new villager in %ds" % ceili(st["eta"])
+		"housing":
+			text = "full: build a house"
+			col = Color(1.0, 0.75, 0.3)
+		"food":
+			text = "no food surplus"
+			col = Color(1.0, 0.45, 0.4)
+	_bar(pos, 80.0, st["progress"], col)
+	draw_string(_font, pos + Vector2(-40, 20), text, HORIZONTAL_ALIGNMENT_CENTER, 160, 12, col)
 
 
 func _bar(pos: Vector2, w: float, frac: float, fg: Color, bg: Color = Color(0, 0, 0, 0.6)) -> void:

@@ -130,6 +130,7 @@ func _init(seed_value: int = 1, rival_ai: bool = true) -> void:
 		for i in Data.START_VILLAGERS:
 			var u := spawn_unit(o, "villager", map.starts[o] + Vector2.from_angle(i * 1.3) * 50.0)
 			u.state = "idle"
+		tokens[o] = Data.START_TOKENS
 		_eco[o] = {"wood_prod": 0.0, "wood_upkeep": 0.0, "food_prod": 0.0, "food_cons": 0.0}
 	_econ_tick(Data.ECON_DT)
 	if rival_ai:
@@ -180,6 +181,17 @@ func villager_count(owner: int) -> int:
 		if u.owner == owner and u.kind == "villager":
 			n += 1
 	return n
+
+
+## How the village is growing: {state: "growing" | "housing" | "food", progress: 0..1, eta: seconds}.
+func pop_status(owner: int) -> Dictionary:
+	var fn := food_net(owner)
+	var prog := clampf(_pop_progress[owner], 0.0, 1.0)
+	if fn <= 0.0:
+		return {"state": "food", "progress": 0.0, "eta": -1.0}
+	if population(owner) >= housing(owner):
+		return {"state": "housing", "progress": prog, "eta": -1.0}
+	return {"state": "growing", "progress": prog, "eta": (1.0 - prog) * Data.POP_PERIOD / fn}
 
 
 func housing(owner: int) -> int:
@@ -488,9 +500,11 @@ func _line_factor(b: Building, res: String) -> float:
 
 
 func _crowd(b: Building, res: String) -> float:
+	if _def(b.type)["cls"] == "home":
+		return 1.0
 	var others := 0
 	for o: Building in buildings.values():
-		if o != b and not o.constructing and _def(o.type)["res"].values().has(res) \
+		if o != b and not o.constructing and _def(o.type)["cls"] != "home" and _def(o.type)["res"].values().has(res) \
 				and o.pos.distance_to(b.pos) < Data.WORK_RADIUS * 0.9:
 			others += 1
 	return 1.0 / (1.0 + Data.CROWD_PENALTY * others)
@@ -658,27 +672,81 @@ func _assign_workers(owner: int) -> void:
 		_prefer[owner] = "food"
 	elif food_net(owner) > 0.5:
 		_prefer[owner] = "wood"
-	var prefer: String = _prefer[owner]
+	_staff_econ(owner, vs, econ, str(_prefer[owner]))
+
+
+## Splits free villagers evenly between wood and food, filling one building completely before
+## the next (so 5 workers means 100%). The Town Centre only gets workers nobody else can use.
+## The slot list is stable as villagers are added, so existing workers keep their jobs.
+func _staff_econ(_owner: int, vs: Array[Unit], econ: Array[Building], prefer: String) -> void:
+	var groups := {"wood": [], "food": []}
+	var tc: Building = null
+	for b in econ:
+		var prod: Dictionary = _def(b.type)["produces"]
+		if _def(b.type)["cls"] == "home":
+			tc = b
+		elif prod.has("wood"):
+			groups["wood"].append(b)
+		else:
+			groups["food"].append(b)
+	for g: Array in groups.values():
+		g.sort_custom(func(x: Building, y: Building) -> bool:
+			return x.potential > y.potential + 0.01 or (absf(x.potential - y.potential) <= 0.01 and x.id < y.id))
+	var free: Array[Unit] = []
 	for u in vs:
-		if u.job == -1:
-			var pick: Building = null
-			var best := INF
-			for b in econ:
-				var c := int(counts.get(b.id, 0))
-				if c >= Data.WORKERS_PER_BUILDING:
-					continue
-				var score := _staff_score(b, c, prefer) + u.pos.distance_to(b.pos) * 0.1
-				if score < best:
-					best = score
-					pick = b
-			if pick != null:
-				_set_job(u, pick.id, counts)
-
-
-## Lower is better: fill buildings of the wanted resource, fuller ones first.
-func _staff_score(b: Building, count: int, prefer: String) -> float:
-	var wanted: bool = (_def(b.type)["produces"] as Dictionary).has(prefer)
-	return (Data.WORKERS_PER_BUILDING - count) * 1000.0 + (0.0 if wanted else 5000.0) + (1.0 - b.potential) * 2000.0 + b.id * 0.01
+		if u.job == -1 or (buildings.has(u.job) and not buildings[u.job].constructing):
+			free.append(u)
+	var order: Array[String] = [prefer, "wood" if prefer == "food" else "food"]
+	var cap := {}
+	var slots: Array[int] = []
+	var guard := 0
+	while slots.size() < free.size() and guard < 400:
+		guard += 1
+		var progressed := false
+		for r in order:
+			if slots.size() >= free.size():
+				break
+			var spot: Building = null
+			for b: Building in groups[r]:
+				if int(cap.get(b.id, 0)) < Data.WORKERS_PER_BUILDING:
+					spot = b
+					break
+			if spot == null and tc != null and int(cap.get(tc.id, 0)) < Data.WORKERS_PER_BUILDING:
+				spot = tc
+			if spot != null:
+				cap[spot.id] = int(cap.get(spot.id, 0)) + 1
+				slots.append(spot.id)
+				progressed = true
+		if not progressed:
+			break
+	var left := {}
+	for id in slots:
+		left[id] = int(left.get(id, 0)) + 1
+	var movers: Array[Unit] = []
+	for u in free:
+		if u.job != -1 and int(left.get(u.job, 0)) > 0:
+			left[u.job] = int(left[u.job]) - 1
+		else:
+			movers.append(u)
+	var counts := {}
+	for u in free:
+		if u.job != -1 and not movers.has(u):
+			counts[u.job] = int(counts.get(u.job, 0)) + 1
+	for u in movers:
+		var pick := -1
+		var best := INF
+		for id: int in left:
+			if int(left[id]) > 0:
+				var dist := u.pos.distance_to(buildings[id].pos)
+				if dist < best:
+					best = dist
+					pick = id
+		if pick == -1:
+			u.job = -1
+			u.arrived = false
+			continue
+		left[pick] = int(left[pick]) - 1
+		_set_job(u, pick, counts)
 
 
 func _set_job(u: Unit, id: int, counts: Dictionary) -> void:
@@ -1015,6 +1083,7 @@ func _fill_slot(b: Building) -> void:
 	u.slot = slot
 	b.garrison[slot] = u.id
 	_pop_progress[b.owner] = maxf(_pop_progress[b.owner] - 0.5, -0.99)
+	_emit({"type": "recruit", "owner": b.owner, "pos": b.pos, "building": b.type})
 	_refresh_garrison(b)
 
 
@@ -1055,7 +1124,7 @@ func _refresh_garrison(b: Building) -> void:
 		axe_share = minf(0.9, 0.3 * mine + (0.2 if forge else 0.0))
 	var horse_share := 0.0
 	if stables > 0.0:
-		horse_share = minf(1.0, 0.35 * stables + (0.2 if paddock else 0.0))
+		horse_share = minf(1.0, 0.5 * stables + (0.25 if paddock else 0.0))
 	var armor := 0
 	if path_raw_level(o, "mine") > 0:
 		armor = mini(Data.MAX_ARMOR, path_raw_level(o, "mine") + (1 if forge else 0))

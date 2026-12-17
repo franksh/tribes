@@ -75,7 +75,11 @@ func _process(delta: float) -> void:
 			game.step(s)
 			remaining -= s
 			n += 1
-	world.add_events(game.drain_events())
+	var events: Array = game.drain_events()
+	for e: Dictionary in events:
+		if e["type"] == "recruit" and e["owner"] == 0:
+			hud.show_message("A villager took up arms at the %s" % String(Data.BUILDINGS[e["building"]]["name"]).to_lower())
+	world.add_events(events)
 	if game.winner != -1 and not _over_announced:
 		_over_announced = true
 		hud.show_message("Victory!" if game.winner == 0 else "Defeat. Press R to restart")

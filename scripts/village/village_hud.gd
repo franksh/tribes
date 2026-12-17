@@ -415,16 +415,17 @@ func _refresh() -> void:
 	var shown := floorf(tokens * 2.0 + 0.0001) / 2.0
 	_upd("tokens", shown, func(v: float) -> void: _tokens_label.text = _fmt(v))
 	_upd("meter", snappedf(g.build_meter(PLAYER), 0.005), func(v: float) -> void: _meter.value = v)
-	var wp := roundi(g.wood_prod(PLAYER))
-	var wu := roundi(g.wood_upkeep(PLAYER))
-	var wn := roundi(g.wood_net(PLAYER))
+	var wp := snappedf(g.wood_prod(PLAYER), 0.1)
+	var wu := snappedf(g.wood_upkeep(PLAYER), 0.1)
+	var wn := snappedf(g.wood_net(PLAYER), 0.1)
 	_upd("wood", [wn, wp, wu], func(_v: Array) -> void:
-		_wood_label.text = "wood %+d (prod %d, upkeep %d)" % [wn, wp, wu]
-		_wood_label.add_theme_color_override("font_color", BAD if wn < 0 else TEXT))
-	var fn := roundi(g.food_net(PLAYER))
-	_upd("food", fn, func(_v: int) -> void:
-		_food_label.text = "food %+d" % fn
-		_food_label.add_theme_color_override("font_color", BAD if fn < 0 else TEXT))
+		var tail := "" if wn > 0.0 else "  NO TOKENS: more lumber camps"
+		_wood_label.text = "wood %+.1f (prod %.1f - upkeep %.1f)%s" % [wn, wp, wu, tail]
+		_wood_label.add_theme_color_override("font_color", BAD if wn <= 0.0 else TEXT))
+	var fn := snappedf(g.food_net(PLAYER), 0.1)
+	_upd("food", fn, func(_v: float) -> void:
+		_food_label.text = "food %+.1f" % fn
+		_food_label.add_theme_color_override("font_color", BAD if fn <= 0.0 else TEXT))
 	var pop := g.population(PLAYER)
 	var vil := g.villager_count(PLAYER)
 	var hous := g.housing(PLAYER)
