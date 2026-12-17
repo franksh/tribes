@@ -23,10 +23,10 @@ const UNIT_SETS := [
 ]
 
 const STRUCTURES := {
-	"town_centre": "06", "house": "17", "hut": "10", "farm": "19",
+	"town_centre": "09", "house": "17", "hut": "10", "farm": "19",
 	"lumber_camp": "16", "watchtower": "23", "outpost": "02", "war_camp": "05",
 	"mine": "08", "stables": "21", "shrine": "04", "forge": "20",
-	"market": "22", "longhouse": "09", "statue": "12",
+	"market": "22", "longhouse": "09", "archery": "03", "statue": "12",
 	"wall": "02",  # PLACEHOLDER: gatehouse; walls are best drawn from tiles
 }
 
@@ -61,7 +61,7 @@ const ROLE_TILES := {
 	"stone": "rock3", "ore": "ore_gold", "iron_ore": "ore_copper",
 	"mountain": "stone_ground",  # PLACEHOLDER: no mountain art, use grey ground + rocks
 	"rock": "rock4", "flowers": "sprouts3",  # PLACEHOLDER: sprouts stand in for flowers
-	"campfire": "campfire",
+	"campfire": "campfire", "log": "log",
 }
 
 static var _cache := {}

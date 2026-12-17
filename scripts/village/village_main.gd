@@ -42,6 +42,8 @@ func _ready() -> void:
 	hud.build_chosen.connect(_on_build_chosen)
 	hud.upgrade_pressed.connect(_on_upgrade)
 	hud.demolish_pressed.connect(_on_demolish)
+	hud.priority_pressed.connect(func(id: int) -> void: game.set_priority(0, id, not game.buildings[id].priority))
+	hud.stand_down_pressed.connect(func(id: int) -> void: game.set_stand_down(0, id, not game.buildings[id].stood_down))
 	hud.speed_changed.connect(_on_speed_changed)
 	start_game()
 

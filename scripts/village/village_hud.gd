@@ -7,6 +7,8 @@ signal build_chosen(type: String)  ## empty string = cancel placement
 signal upgrade_pressed(building_id: int)
 signal demolish_pressed(building_id: int)
 signal speed_changed(multiplier: float)
+signal priority_pressed(building_id: int)
+signal stand_down_pressed(building_id: int)
 
 const Data = preload("res://sim/village/village_data.gd")
 const VillageGame = preload("res://sim/village/village_game.gd")
@@ -38,10 +40,10 @@ const DESCRIPTIONS := {
 	"lumber_camp": "Villagers chop nearby trees for wood.",
 	"berry_hut": "Villagers pick berries for food. Bushes run out.",
 	"farm": "Endless food, no bushes needed.",
-	"house": "Houses 4 more people.",
-	"outpost": "Extends your territory. Garrisons 2 fighters.",
-	"watchtower": "Cheap, small territory. Garrisons 2 fighters.",
-	"war_camp": "Garrisons 4 fighters that chase enemies.",
+	"house": "Houses 8 people. Upgrade for more.",
+	"outpost": "Extends your territory. Garrisons 3 fighters.",
+	"watchtower": "Cheap, small territory. Garrisons 3 fighters.",
+	"war_camp": "Garrisons 6 fighters that chase enemies.",
 	"mine": "Needs an iron site. Fighters get axes and armour.",
 	"stables": "Needs a grassland site. Fighters ride horses.",
 	"shrine": "Needs a holy site. Each garrison gets a healer.",
@@ -51,7 +53,7 @@ const DESCRIPTIONS := {
 	"temple": "Needs a Shrine at level 2. Second healer, stronger heals.",
 }
 const ICONS := {
-	"berry_hut": "hut", "archery_range": "longhouse", "paddock": "market", "temple": "statue",
+	"berry_hut": "hut", "archery_range": "archery", "paddock": "market", "temple": "statue",
 }
 const PATHS := [
 	["mine", "Iron", "forge"], ["stables", "Horses", "paddock"],
@@ -89,6 +91,8 @@ var _sel_title: Label
 var _sel_info: Label
 var _sel_upgrade: Button
 var _sel_demolish: Button
+var _sel_priority: Button
+var _sel_stand: Button
 var _toast: Label
 var _toast_tween: Tween
 var _over_panel: PanelContainer
@@ -198,6 +202,27 @@ func _label(parent: Node, text: String = "", font_size: int = 16, color: Color =
 	return l
 
 
+func _icon(parent: Node, role: String, px: float) -> TextureRect:
+	var t := TextureRect.new()
+	t.texture = Art.texture(role)
+	t.custom_minimum_size = Vector2(px, px)
+	t.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	t.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	t.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	t.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(t)
+	return t
+
+
+## An icon followed by a value label.
+func _stat(parent: Node, role: String) -> Label:
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 4)
+	parent.add_child(h)
+	_icon(h, role, 28)
+	return _label(h, "", 16)
+
+
 func _button_style(bg: Color, border: Color) -> StyleBoxFlat:
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = bg
@@ -229,7 +254,7 @@ func _build_top_bar() -> void:
 	var tok := HBoxContainer.new()
 	tok.add_theme_constant_override("separation", 8)
 	row.add_child(tok)
-	_label(tok, "TOKENS", 14, DIM)
+	_icon(tok, "log", 30)
 	_tokens_label = _label(tok, "0", 26, GOLD)
 	_tokens_label.custom_minimum_size.x = 44
 	_meter = ProgressBar.new()
@@ -241,9 +266,9 @@ func _build_top_bar() -> void:
 	_meter.add_theme_stylebox_override("background", _button_style(Color(0, 0, 0, 0.6), Color(0.4, 0.3, 0.15)))
 	_meter.add_theme_stylebox_override("fill", _button_style(Color("d9a441"), Color("d9a441")))
 	tok.add_child(_meter)
-	_wood_label = _label(row, "", 14)
-	_food_label = _label(row, "", 14)
-	_people_label = _label(row, "", 14)
+	_wood_label = _stat(row, "log")
+	_food_label = _stat(row, "berry_bush")
+	_people_label = _stat(row, "worker")
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -351,6 +376,16 @@ func _build_selected_panel() -> void:
 	_style_button(_sel_upgrade)
 	_sel_upgrade.pressed.connect(func() -> void: upgrade_pressed.emit(_selected))
 	v.add_child(_sel_upgrade)
+	_sel_priority = Button.new()
+	_sel_priority.add_theme_font_size_override("font_size", 14)
+	_style_button(_sel_priority)
+	_sel_priority.pressed.connect(func() -> void: priority_pressed.emit(_selected))
+	v.add_child(_sel_priority)
+	_sel_stand = Button.new()
+	_sel_stand.add_theme_font_size_override("font_size", 14)
+	_style_button(_sel_stand)
+	_sel_stand.pressed.connect(func() -> void: stand_down_pressed.emit(_selected))
+	v.add_child(_sel_stand)
 	_sel_demolish = Button.new()
 	_sel_demolish.text = "Demolish"
 	_sel_demolish.add_theme_font_size_override("font_size", 14)
@@ -419,18 +454,20 @@ func _refresh() -> void:
 	var wu := snappedf(g.wood_upkeep(PLAYER), 0.1)
 	var wn := snappedf(g.wood_net(PLAYER), 0.1)
 	_upd("wood", [wn, wp, wu], func(_v: Array) -> void:
-		var tail := "" if wn > 0.0 else "  NO TOKENS: more lumber camps"
-		_wood_label.text = "wood %+.1f (prod %.1f - upkeep %.1f)%s" % [wn, wp, wu, tail]
-		_wood_label.add_theme_color_override("font_color", BAD if wn <= 0.0 else TEXT))
+		var short := wp < wu
+		_wood_label.text = "%+.1f" % wn
+		if wu > 0.0:
+			_wood_label.text += "  (%.1f - %.1f%s)" % [wp, wu, " upkeep, too high" if short else " upkeep"]
+		_wood_label.add_theme_color_override("font_color", BAD if short else TEXT))
 	var fn := snappedf(g.food_net(PLAYER), 0.1)
 	_upd("food", fn, func(_v: float) -> void:
-		_food_label.text = "food %+.1f" % fn
+		_food_label.text = "%+.1f" % fn
 		_food_label.add_theme_color_override("font_color", BAD if fn <= 0.0 else TEXT))
 	var pop := g.population(PLAYER)
 	var vil := g.villager_count(PLAYER)
 	var hous := g.housing(PLAYER)
 	_upd("people", [pop, hous, vil], func(_v: Array) -> void:
-		_people_label.text = "people %d/%d (villagers %d, fighters %d)" % [pop, hous, vil, pop - vil])
+		_people_label.text = "%d/%d  (%d working, %d fighting)" % [pop, hous, vil, pop - vil])
 	var secs := int(g.time)
 	_upd("time", secs, func(_v: int) -> void: _time_label.text = "%02d:%02d" % [int(secs / 60.0), secs % 60])
 	_refresh_speed()
@@ -446,7 +483,7 @@ func _fmt(v: float) -> String:
 
 
 func _cost_text(cost: float) -> String:
-	return "%s token%s" % [_fmt(cost), "" if is_equal_approx(cost, 1.0) else "s"]
+	return "%s wood" % _fmt(cost)
 
 
 func _refresh_speed() -> void:
@@ -459,7 +496,7 @@ func _refresh_speed() -> void:
 func _block_reason(type: String) -> String:
 	var d: Dictionary = Data.BUILDINGS[type]
 	if _game.tokens[PLAYER] < float(d["cost"]) - 0.0001:
-		return "not enough tokens"
+		return "not enough wood"
 	if d["cls"] == "major":
 		var free := false
 		for s in _game.map.sites_of(d["site"]):
@@ -583,14 +620,16 @@ func _refresh_selected() -> void:
 		grs.append(u.kind if u != null else "")
 	var reason := _game.can_upgrade(PLAYER, b.id)
 	var sig := [b.id, b.level, int(b.hp), snappedf(b.progress, 0.02), snappedf(b.efficiency, 0.01),
-		b.assigned, b.exhausted, grs, int(b.refill_timer + 1.0), reason, b.constructing,
+		b.assigned, b.workers, b.exhausted, grs, int(b.refill_timer + 1.0), reason, b.constructing,
+		b.priority, b.stood_down,
 		roundi(_game.wood_net(PLAYER))]
 	_upd("sel", sig, func(_v: Array) -> void: _fill_selected(b, d, grs, reason))
 
 
 func _fill_selected(b: VillageGame.Building, d: Dictionary, grs: Array, reason: String) -> void:
 	var cls: String = d["cls"]
-	_sel_title.text = "%s%s" % [d["name"], " (level %d)" % b.level if cls == "major" else ""]
+	var upgradable := cls == "major" or Data.UPGRADABLE_ECON.has(b.type)
+	_sel_title.text = "%s%s" % [d["name"], " (level %d)" % b.level if upgradable else ""]
 	var s := "HP %d/%d" % [ceili(b.hp), ceili(b.max_hp)]
 	if b.constructing:
 		s += "\nunder construction: %d%%" % roundi(b.progress * 100.0)
@@ -601,8 +640,10 @@ func _fill_selected(b: VillageGame.Building, d: Dictionary, grs: Array, reason: 
 		var up: int = b.level if cls == "major" else int(d["upkeep"])
 		if up > 0:
 			s += "\nupkeep %d wood" % up
+		if cls == "econ":
+			s += "\nworkers %d of %d" % [b.assigned, Data.WORKERS_PER_BUILDING]
 		if int(d["housing"]) > 0:
-			s += "\nhouses %d people" % int(d["housing"])
+			s += "\nhouses %d people" % roundi(float(d["housing"]) * (1.0 + Data.LEVEL_BONUS * (b.level - 1)))
 		if not b.garrison.is_empty():
 			var counts := {}
 			var alive := 0
@@ -614,17 +655,27 @@ func _fill_selected(b: VillageGame.Building, d: Dictionary, grs: Array, reason: 
 			var m := _makeup_text(counts)
 			if m != "":
 				s += ": " + m
-			if alive < b.garrison.size() and b.refill_timer >= 0.0:
+			if b.stood_down:
+				s += "\nstood down: fighters are working"
+			elif alive < b.garrison.size() and b.refill_timer >= 0.0:
 				s += "\nnext fighter in %ds" % ceili(b.refill_timer)
 	_sel_info.text = s
-	var can_up := cls == "major" and not b.constructing and b.level < Data.MAX_LEVEL
+	var can_up := upgradable and not b.constructing and b.level < Data.MAX_LEVEL
 	_sel_upgrade.visible = can_up
 	if can_up:
 		var cost: float = Data.UPGRADE_COST[b.level + 1]
-		_sel_upgrade.text = "Upgrade: %s, upkeep +1" % _cost_text(cost)
+		var effect := ", upkeep +1"
+		if cls != "major":
+			effect = ", +50% housing" if int(d["housing"]) > 0 else ", +50% output"
+		_sel_upgrade.text = "Upgrade: %s%s" % [_cost_text(cost), effect]
 		if reason != "":
 			_sel_upgrade.text += "\n(%s)" % reason
 		_sel_upgrade.disabled = reason != ""
+	_sel_priority.visible = cls == "econ" and not b.constructing
+	_sel_priority.text = "Workers first: ON" if b.priority else "Workers first: off"
+	_style_button(_sel_priority, b.priority)
+	_sel_stand.visible = not b.garrison.is_empty() and not b.constructing
+	_sel_stand.text = "Re-garrison" if b.stood_down else "Stand down (fighters go back to work)"
 	_sel_demolish.visible = b.type != "town_centre"
 
 

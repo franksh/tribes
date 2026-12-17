@@ -11,11 +11,13 @@ const SITE_COLORS := {
 	"iron": Color(0.85, 0.6, 0.35), "grassland": Color(0.6, 0.9, 0.35),
 	"holy": Color(1.0, 0.95, 0.6), "hunting": Color(0.95, 0.5, 0.35),
 }
-const SITE_ICON := {"iron": "role:ore", "grassland": "role:flowers", "holy": "structure:shrine", "hunting": "structure:longhouse"}
+const SITE_ICON := {"iron": "role:ore", "grassland": "role:flowers", "holy": "structure:shrine", "hunting": "structure:archery"}
 # building type -> art role when they differ
 const ART_ROLE := {
-	"berry_hut": "hut", "archery_range": "longhouse", "paddock": "market", "temple": "statue",
+	"berry_hut": "hut", "archery_range": "archery", "paddock": "market", "temple": "statue",
 }
+# structure art that runs off the bottom of its frame in the Kenney pack
+const CUT_BOTTOM := ["outpost", "watchtower", "hut", "wall"]
 const EFFECT_CAP := 400
 const ARC_STEPS := 48
 
@@ -31,6 +33,7 @@ var _effects: Array[Dictionary] = []
 var _units: Array = []
 var _font: Font = ThemeDB.fallback_font
 var _clock := 0.0
+var _facing := {}
 
 
 func set_game(g) -> void:
@@ -194,7 +197,7 @@ func _draw_buildings() -> void:
 func _draw_building(b) -> void:
 	var d: Dictionary = Data.BUILDINGS[b.type]
 	var tex := VillageArt.texture(art_role(b.type), 0)
-	var size := 150.0 if b.type == "town_centre" else (96.0 if d["cls"] == "major" else 80.0)
+	var size := 120.0 if b.type == "town_centre" else (96.0 if d["cls"] == "major" else 80.0)
 	var tint := VillageArt.faction_tint(b.owner) if b.owner != 0 else Color.WHITE
 	if b.constructing:
 		tint.a = 0.35 + 0.5 * b.progress
@@ -203,6 +206,8 @@ func _draw_building(b) -> void:
 		draw_rect(r.grow(2), Color(1, 0.95, 0.3, 0.9), false, 2.0)
 		draw_circle(b.pos + Vector2(0, size * 0.3), size * 0.5, Color(1, 0.95, 0.3, 0.12))
 	draw_texture_rect(tex, r, false, tint)
+	if CUT_BOTTOM.has(art_role(b.type)):
+		draw_rect(Rect2(r.position.x + size * 0.04, r.end.y - size * 0.06, size * 0.92, size * 0.06), Color(0.5, 0.5, 0.54, tint.a))
 	var bottom := r.end.y
 	var cx: float = b.pos.x
 	if b.type == "town_centre" and b.owner == 0:
@@ -217,7 +222,7 @@ func _draw_building(b) -> void:
 		for i in b.level:
 			draw_circle(Vector2(cx - (b.level - 1) * 5.0 + i * 10.0, bottom + 6), 3.5, Color(1, 0.85, 0.2))
 			draw_arc(Vector2(cx - (b.level - 1) * 5.0 + i * 10.0, bottom + 6), 3.5, 0, TAU, 8, Color.BLACK, 1.0)
-	if cls == "econ" or cls == "major" or b.type == "town_centre":
+	if cls == "econ" or cls == "major":
 		var e: float = clampf(b.efficiency, 0.0, 9.99)
 		var col := Color(1, 0.3, 0.25) if e < 0.5 else (Color(1, 0.85, 0.3) if e < 0.8 else Color(0.85, 1, 0.85))
 		var txt := "%d%%" % int(round(e * 100.0))
@@ -226,6 +231,10 @@ func _draw_building(b) -> void:
 			col = Color(1, 0.3, 0.25)
 		draw_string(_font, Vector2(cx - 30, bottom + (22 if cls == "major" else 14)), txt, HORIZONTAL_ALIGNMENT_CENTER, 60, 12, col)
 	var slots: int = b.garrison.size()
+	var rs: Dictionary = game.refill_state(b) if slots > 0 and b.owner == 0 else {}
+	if not rs.is_empty():
+		var y := bottom + (12.0 if b.type == "town_centre" else 4.0)
+		_bar(Vector2(cx - 24.0, y), 48.0, rs["progress"], Color(0.6, 0.6, 0.6) if rs["blocked"] else Color(1.0, 0.6, 0.25))
 	if slots > 0:
 		var x0: float = cx - (slots - 1) * 5.0
 		for i in slots:
@@ -238,20 +247,13 @@ func _draw_building(b) -> void:
 
 func _draw_growth(b, r: Rect2) -> void:
 	var st: Dictionary = game.pop_status(0)
-	var pos := Vector2(b.pos.x - 40.0, r.end.y + 6.0)
-	var text := ""
 	var col := Color(0.5, 0.85, 1.0)
 	match st["state"]:
-		"growing":
-			text = "new villager in %ds" % ceili(st["eta"])
 		"housing":
-			text = "full: build a house"
 			col = Color(1.0, 0.75, 0.3)
 		"food":
-			text = "no food surplus"
 			col = Color(1.0, 0.45, 0.4)
-	_bar(pos, 80.0, st["progress"], col)
-	draw_string(_font, pos + Vector2(-40, 20), text, HORIZONTAL_ALIGNMENT_CENTER, 160, 12, col)
+	_bar(Vector2(b.pos.x - 30.0, r.end.y + 4.0), 60.0, st["progress"], col)
 
 
 func _bar(pos: Vector2, w: float, frac: float, fg: Color, bg: Color = Color(0, 0, 0, 0.6)) -> void:
@@ -286,6 +288,8 @@ func _draw_units() -> void:
 	_units.sort_custom(_by_y)
 	for u in _units:
 		var role := unit_role(u)
+		if u.horse and not u.healer:
+			role = "axeman" if u.axe else "archer"  # the horse is drawn separately
 		var tex := VillageArt.texture(role, u.owner)
 		var walking: bool = u.state == "walk" or u.state == "flee"
 		var bob := 0.0
@@ -293,14 +297,49 @@ func _draw_units() -> void:
 			bob = absf(sin(_clock * 12.0 + u.id * 1.7)) * 3.0
 		elif u.state == "work" or u.state == "build":
 			bob = sin(_clock * 8.0 + u.id) * 1.5
-		var s := 92.0 if role == "rider" else 80.0
-		var feet: Vector2 = u.pos + Vector2(0, -bob)
-		draw_circle(u.pos + Vector2(0, 1), 8.0, Color(0, 0, 0, 0.22))
+		var dx: float = u.target_pos.x - u.pos.x
+		if absf(dx) > 3.0:
+			_facing[u.id] = 1.0 if dx > 0.0 else -1.0
+		var face: float = _facing.get(u.id, 1.0)
+		var s := 80.0
+		var lift := 16.0 if u.horse else 0.0
+		var feet: Vector2 = u.pos + Vector2(0, -bob - lift)
+		draw_circle(u.pos + Vector2(0, 1), 8.0 if not u.horse else 14.0, Color(0, 0, 0, 0.22))
+		if u.horse:
+			_draw_horse(u.pos + Vector2(0, -bob * 0.5), face, u.armor_level)
 		# the 128px frame has its feet near (64, 88)
 		var k := s / 128.0
 		draw_texture_rect(tex, Rect2(feet.x - 64.0 * k, feet.y - 88.0 * k, s, s), false)
+		if u.bow and not u.healer:
+			var c := feet + Vector2(face * 15.0, -26.0)
+			var a0 := -1.1 if face > 0 else PI - 1.1
+			draw_arc(c, 11.0, a0, a0 + 2.2, 10, Color(0.55, 0.35, 0.15), 2.5)
+			draw_line(c + Vector2(face * 11.0 * cos(1.1), -11.0 * sin(1.1)), c + Vector2(face * 11.0 * cos(1.1), 11.0 * sin(1.1)), Color(0.9, 0.9, 0.85), 1.0)
+		if u.armor_level > 0 and not u.healer:
+			draw_circle(feet + Vector2(-face * 14.0, -26.0), 5.0 + u.armor_level, Color(0.7, 0.72, 0.78))
+			draw_arc(feet + Vector2(-face * 14.0, -26.0), 5.0 + u.armor_level, 0, TAU, 12, Color(0.25, 0.25, 0.3), 1.5)
 		if u.hp < u.max_hp - 0.01:
 			_bar(feet + Vector2(-10, -s * 0.62), 20.0, u.hp / u.max_hp, Color(0.3, 0.9, 0.3), Color(0.8, 0.15, 0.1))
+
+
+func _draw_horse(p: Vector2, face: float, armor: int) -> void:
+	var coat := Color(0.5, 0.33, 0.17)
+	var dark := Color(0.3, 0.19, 0.09)
+	var body := PackedVector2Array()
+	for i in 14:
+		var a := TAU * i / 14.0
+		body.append(p + Vector2(0, -12) + Vector2(cos(a) * 24.0, sin(a) * 10.0))
+	for lx in [-15.0, -8.0, 8.0, 15.0]:
+		draw_line(p + Vector2(lx, -8), p + Vector2(lx * 1.05, 0), dark, 3.0)
+	draw_line(p + Vector2(-face * 22.0, -14), p + Vector2(-face * 30.0, -4), dark, 3.0)
+	draw_colored_polygon(body, coat)
+	draw_colored_polygon(PackedVector2Array([
+		p + Vector2(face * 16.0, -18), p + Vector2(face * 24.0, -18),
+		p + Vector2(face * 34.0, -30), p + Vector2(face * 27.0, -32)]), coat)
+	draw_circle(p + Vector2(face * 32.0, -29), 5.5, coat)
+	draw_circle(p + Vector2(face * 34.0, -30), 1.2, Color.BLACK)
+	if armor > 0:
+		draw_rect(Rect2(p + Vector2(-10, -20), Vector2(20, 9)), Color(0.7, 0.72, 0.78, 0.9))
 
 
 # --- Placement ghost ---
