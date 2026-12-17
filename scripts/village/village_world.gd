@@ -39,6 +39,7 @@ func set_game(g) -> void:
 	selected_id = -1
 	if terrain == null:
 		terrain = Terrain.new()
+		terrain.z_index = -10  # children draw over the parent otherwise
 		add_child(terrain)
 	terrain.setup(g.map)
 
