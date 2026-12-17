@@ -51,6 +51,8 @@ class Building extends RefCounted:
 	var potential := 1.0         ## econ: best case efficiency with full staffing
 	var exhausted := false       ## econ: its resource has run out (workers leave)
 	var parent_id := -1          ## support buildings: the major building they belong to
+	var priority := false        ## econ: workers fill this building first
+	var stood_down := false      ## garrison buildings: fighters sent back to work, no recruiting
 
 	func garrison_alive() -> int:
 		var n := 0
@@ -99,6 +101,7 @@ class Unit extends RefCounted:
 	var target_building := false
 	var stuck := 0.0
 	var flee_timer := 0.0
+	var last_hit := -100.0
 
 
 var map: VillageMap
@@ -152,7 +155,7 @@ func wood_upkeep(owner: int) -> float:
 
 
 func wood_net(owner: int) -> float:
-	return wood_prod(owner) - wood_upkeep(owner)
+	return maxf(wood_prod(owner) - wood_upkeep(owner), Data.BASE_WOOD_INCOME)
 
 
 func food_prod(owner: int) -> float:
@@ -184,6 +187,18 @@ func villager_count(owner: int) -> int:
 
 
 ## How the village is growing: {state: "growing" | "housing" | "food", progress: 0..1, eta: seconds}.
+func _level_mult(b: Building) -> float:
+	return 1.0 + Data.LEVEL_BONUS * float(b.level - 1)
+
+
+## Refill state of a garrison: {progress: 0..1, blocked: bool}, or {} if not refilling.
+func refill_state(b: Building) -> Dictionary:
+	if b.refill_timer < 0.0 or b.stood_down:
+		return {}
+	var dur := Data.REFILL_TIME if b.filled_once else Data.FIRST_FILL_TIME
+	return {"progress": clampf(1.0 - b.refill_timer / dur, 0.0, 1.0), "blocked": not _can_refill(b)}
+
+
 func pop_status(owner: int) -> Dictionary:
 	var fn := food_net(owner)
 	var prog := clampf(_pop_progress[owner], 0.0, 1.0)
@@ -198,7 +213,7 @@ func housing(owner: int) -> int:
 	var n := 0
 	for b: Building in buildings.values():
 		if b.owner == owner and not b.constructing:
-			n += int(_def(b.type)["housing"])
+			n += roundi(float(_def(b.type)["housing"]) * _level_mult(b))
 	return n
 
 
@@ -284,7 +299,7 @@ func can_place(owner: int, type: String, pos: Vector2) -> String:
 			if b.parent_id == parent.id:
 				return "already has a %s" % _def(b.type)["name"]
 	if tokens[owner] < float(d["cost"]) - 0.0001:
-		return "not enough tokens"
+		return "not enough wood"
 	return ""
 
 
@@ -305,7 +320,7 @@ func can_upgrade(owner: int, id: int) -> String:
 	if not buildings.has(id) or buildings[id].owner != owner:
 		return "no such building"
 	var b := buildings[id]
-	if _def(b.type)["cls"] != "major":
+	if _def(b.type)["cls"] != "major" and not Data.UPGRADABLE_ECON.has(b.type):
 		return "cannot be upgraded"
 	if b.constructing:
 		return "still under construction"
@@ -314,7 +329,7 @@ func can_upgrade(owner: int, id: int) -> String:
 	if not in_territory(owner, b.pos):
 		return "outside territory"
 	if tokens[owner] < Data.UPGRADE_COST[b.level + 1] - 0.0001:
-		return "not enough tokens"
+		return "not enough wood"
 	return ""
 
 
@@ -326,6 +341,34 @@ func upgrade(owner: int, id: int) -> bool:
 	b.level += 1
 	_update_efficiencies(owner)
 	_refresh_all(owner)
+	return true
+
+
+## Econ buildings: workers fill prioritised buildings first.
+func set_priority(owner: int, id: int, on: bool) -> bool:
+	if not buildings.has(id) or buildings[id].owner != owner:
+		return false
+	buildings[id].priority = on
+	_assign_workers(owner)
+	return true
+
+
+## Sends a garrison's fighters back to work and stops recruiting there (or resumes it).
+func set_stand_down(owner: int, id: int, on: bool) -> bool:
+	if not buildings.has(id) or buildings[id].owner != owner or buildings[id].garrison.is_empty():
+		return false
+	var b := buildings[id]
+	b.stood_down = on
+	if on:
+		for i in b.garrison.size():
+			var uid: int = b.garrison[i]
+			if uid != -1 and units.has(uid):
+				var pos: Vector2 = units[uid].pos
+				units.erase(uid)
+				spawn_unit(owner, "villager", pos)
+			b.garrison[i] = -1
+		b.refill_timer = -1.0
+		_assign_workers(owner)
 	return true
 
 
@@ -529,7 +572,7 @@ func _update_efficiencies(owner: int) -> void:
 				prod_factor = maxf(prod_factor, f)
 				var e := staff * f
 				b.line_eff[r] = e
-				prod[r] += float(d["produces"][r]) * e
+				prod[r] += float(d["produces"][r]) * e * _level_mult(b)
 				sum += e
 			b.efficiency = sum / (d["produces"] as Dictionary).size()
 			b.exhausted = prod_factor < 0.15
@@ -635,27 +678,6 @@ func _assign_workers(owner: int) -> void:
 			vs.append(u)
 			if u.job != -1:
 				counts[u.job] = int(counts.get(u.job, 0)) + 1
-	# Builders first.
-	for b: Building in buildings.values():
-		if b.owner != owner or not b.constructing:
-			continue
-		while int(counts.get(b.id, 0)) < Data.BUILDERS_MAX:
-			var pick: Unit = null
-			var best := INF
-			for u in vs:
-				var cost := u.pos.distance_to(b.pos)
-				if u.job == b.id:
-					continue
-				if u.job != -1:
-					if buildings[u.job].constructing or int(counts.get(u.job, 0)) < 2:
-						continue
-					cost += 400.0
-				if cost < best:
-					best = cost
-					pick = u
-			if pick == null:
-				break
-			_set_job(pick, b.id, counts)
 	var econ: Array[Building] = []
 	for b in _econ_buildings(owner):
 		if b.exhausted:
@@ -691,6 +713,8 @@ func _staff_econ(_owner: int, vs: Array[Unit], econ: Array[Building], prefer: St
 			groups["food"].append(b)
 	for g: Array in groups.values():
 		g.sort_custom(func(x: Building, y: Building) -> bool:
+			if x.priority != y.priority:
+				return x.priority
 			return x.potential > y.potential + 0.01 or (absf(x.potential - y.potential) <= 0.01 and x.id < y.id))
 	var free: Array[Unit] = []
 	for u in vs:
@@ -880,10 +904,8 @@ func _move(u: Unit, to: Vector2, dt: float, stop: float) -> bool:
 
 func _update_construction(dt: float) -> void:
 	for b: Building in buildings.values().duplicate():
-		if b.constructing and b.builders > 0:
-			var bt: float = _def(b.type)["build_time"]
-			var dp := float(mini(b.builders, Data.BUILDERS_MAX)) * dt / bt
-			dp = minf(dp, 1.0 - b.progress)
+		if b.constructing:
+			var dp := minf(dt / float(_def(b.type)["build_time"]), 1.0 - b.progress)
 			b.progress += dp
 			b.hp = minf(b.max_hp, b.hp + b.max_hp * 0.7 * dp)
 			if b.progress >= 1.0:
@@ -945,6 +967,8 @@ func _slot_pos(h: Building, u: Unit) -> Vector2:
 
 
 func _update_fighter(u: Unit, dt: float) -> void:
+	if u.hp < u.max_hp and time - u.last_hit > Data.REGEN_DELAY:
+		u.hp = minf(u.max_hp, u.hp + u.max_hp * Data.REGEN_RATE * dt)
 	var h: Building = buildings.get(u.home)
 	if h == null:
 		u.state = "idle"
@@ -999,6 +1023,7 @@ func _attack(u: Unit, tpos: Vector2) -> void:
 		if e == null:
 			return
 		e.hp -= u.damage / (1.0 + Data.ARMOR_DR * e.armor_level)
+		e.last_hit = time
 		if e.hp <= 0.0:
 			_dead.append(e.id)
 
@@ -1044,12 +1069,15 @@ func _finish_dead() -> void:
 
 func _can_refill(b: Building) -> bool:
 	var need: int = Data.MIN_VILLAGERS_TC if b.type == "town_centre" else Data.MIN_VILLAGERS
-	return food_net(b.owner) > 0.0 and villager_count(b.owner) > need
+	var pop := population(b.owner)
+	var fighters := pop - villager_count(b.owner)
+	return food_net(b.owner) > 0.0 and villager_count(b.owner) > need \
+		and float(fighters) < Data.MAX_FIGHTER_SHARE * float(pop)
 
 
 func _update_garrisons(dt: float) -> void:
 	for b: Building in buildings.values():
-		if b.constructing or b.garrison.is_empty():
+		if b.constructing or b.garrison.is_empty() or b.stood_down:
 			continue
 		if b.garrison.find(-1) == -1:
 			b.refill_timer = -1.0

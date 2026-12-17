@@ -126,7 +126,7 @@ func _try_econ_for_wood() -> bool:
 func _spot_near(type: String, anchor: Vector2) -> Vector2:
 	for i in 30:
 		var p: Vector2 = anchor + Vector2.from_angle(rng.randf() * TAU) * rng.randf_range(70.0, 160.0)
-		if game.can_place(owner, type, p) in ["", "not enough tokens"]:
+		if game.can_place(owner, type, p) in ["", "not enough wood"]:
 			return p
 	return Vector2.INF
 
@@ -154,7 +154,7 @@ func _best_spot(type: String) -> Vector2:
 		var k := i % anchors.size()
 		var p: Vector2 = anchors[k] + Vector2.from_angle(rng.randf() * TAU) * radii[k] * sqrt(rng.randf()) * 0.95
 		var reason: String = game.can_place(owner, type, p)
-		if reason != "" and reason != "not enough tokens":
+		if reason != "" and reason != "not enough wood":
 			continue
 		var score := 0.0
 		match type:

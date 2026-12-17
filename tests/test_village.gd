@@ -21,7 +21,7 @@ func _initialize() -> void:
 	test_first_token_fast()
 	test_place_reasons()
 	test_major_needs_matching_site()
-	test_construction_needs_villagers()
+	test_construction_builds_itself()
 	test_berries_deplete_farm_does_not()
 	test_staffing_efficiency()
 	test_upkeep_and_deficit()
@@ -35,6 +35,10 @@ func _initialize() -> void:
 	test_makeup_from_paths()
 	test_support_needs_level_two()
 	test_healer_heals()
+	test_priority_staffs_first()
+	test_stand_down_returns_fighters()
+	test_econ_upgrades()
+	test_regen_out_of_combat()
 	test_autoplay()
 	print("village tests: ", "no errors or warnings" if failures == 0 else "%d failures" % failures)
 	quit(1 if failures > 0 else 0)
@@ -56,7 +60,7 @@ func _spot(g: Game, type: String, owner: int = 0, min_r: float = 120.0) -> Vecto
 	var tc := g.town_centre(owner)
 	for i in 200:
 		var p := tc.pos + Vector2.from_angle(i * 0.7) * (min_r + i * 2.0)
-		if g.can_place(owner, type, p) in ["", "not enough tokens"]:
+		if g.can_place(owner, type, p) in ["", "not enough wood"]:
 			return p
 	return Vector2.INF
 
@@ -97,7 +101,7 @@ func test_place_reasons() -> void:
 	var tc := g.town_centre(0)
 	var p := _spot(g, "house")
 	g.tokens[0] = 0.0
-	check(g.can_place(0, "house", p) == "not enough tokens", "no tokens reason")
+	check(g.can_place(0, "house", p) == "not enough wood", "no tokens reason")
 	g.tokens[0] = 5.0
 	check(g.can_place(0, "house", p) == "", "house placeable")
 	check(g.can_place(0, "house", g.town_centre(1).pos + Vector2(0, 200)) == "outside territory", "outside territory")
@@ -120,15 +124,15 @@ func test_major_needs_matching_site() -> void:
 	check(id != -1 and absf(g.tokens[0] - 3.0) < 0.001, "major costs 2")
 
 
-func test_construction_needs_villagers() -> void:
+func test_construction_builds_itself() -> void:
 	var g := _g()
 	g.tokens[0] = 3.0
 	var id := g.place(0, "house", _spot(g, "house", 0, 300.0))
 	g.step(0.2)
-	check(g.buildings[id].progress == 0.0, "no progress before a builder arrives")
+	check(g.buildings[id].progress > 0.0, "construction progresses without any builder")
 	_run(g, 30.0)
-	check(not g.buildings[id].constructing, "house completes once villagers walk there")
-	check(g.housing(0) == 15, "house raises housing cap")
+	check(not g.buildings[id].constructing, "house completes on its own")
+	check(g.housing(0) == 23, "house raises housing cap")
 
 
 func _done(g: Game, owner: int, type: String, pos: Vector2) -> Game.Building:
@@ -146,11 +150,11 @@ func test_berries_deplete_farm_does_not() -> void:
 	g.step(1.0)
 	check(e0 >= 0.0 and hut.efficiency == 0.0, "hut with no berries has 0 efficiency")
 	var farm := _done(g, 0, "farm", _spot(g, "farm"))
-	farm.workers = 5
+	farm.workers = 8
 	g._update_efficiencies(0)
 	var e1 := farm.efficiency
 	_run(g, 300.0)
-	farm.workers = 5
+	farm.workers = 8
 	g._update_efficiencies(0)
 	check(e1 > 0.9 and absf(farm.efficiency - e1) < 0.001, "farm efficiency does not decay")
 
@@ -158,30 +162,28 @@ func test_berries_deplete_farm_does_not() -> void:
 func test_staffing_efficiency() -> void:
 	var g := _g()
 	var camp := _done(g, 0, "lumber_camp", _spot(g, "lumber_camp"))
-	camp.workers = 5
+	camp.workers = 8
 	g._update_efficiencies(0)
 	var full := camp.efficiency
 	camp.workers = 2
 	g._update_efficiencies(0)
-	check(full > 0.0 and absf(camp.efficiency - full * 0.4) < 0.001, "2 of 5 workers gives 40% of full efficiency")
+	check(full > 0.0 and absf(camp.efficiency - full * 0.25) < 0.001, "2 of 8 workers gives 25% of full efficiency")
 
 
 func test_upkeep_and_deficit() -> void:
 	var g := _g()
 	var tc := g.town_centre(0)
-	tc.workers = 5
+	tc.workers = 8
 	g._update_efficiencies(0)
 	var prod := g.wood_prod(0)
 	var mine := _done(g, 0, "mine", g.map.sites_of("iron")[0]["pos"])
 	g._update_efficiencies(0)
-	check(absf(g.wood_upkeep(0) - 1.0) < 0.001 and absf(g.wood_net(0) - (prod - 1.0)) < 0.001, "mine L1 upkeep 1 wood")
+	check(absf(g.wood_upkeep(0) - 1.0) < 0.001 and absf(g.wood_prod(0) - g.wood_upkeep(0) - (prod - 1.0)) < 0.001, "mine L1 upkeep 1 wood")
 	mine.level = 3
 	g._update_efficiencies(0)
-	check(g.wood_net(0) < 0.0, "level 3 mine puts wood in deficit")
+	check(g.wood_prod(0) - g.wood_upkeep(0) < 0.0, "level 3 mine puts wood in deficit")
+	check(absf(g.wood_net(0) - Data.BASE_WOOD_INCOME) < 0.001, "wood income never drops below the base income")
 	check(absf(mine.efficiency - prod / 3.0) < 0.001, "major efficiency = production / upkeep in deficit")
-	var meter := g.build_meter(0)
-	g.step(5.0)
-	check(g.build_meter(0) <= meter, "no token progress while net wood <= 0")
 
 
 func test_food_drives_population() -> void:
@@ -209,11 +211,11 @@ func test_food_drives_population() -> void:
 func test_garrison_converts_villagers() -> void:
 	var g := _g()
 	var tower := _done(g, 0, "watchtower", _spot(g, "watchtower"))
-	for i in 6:
+	for i in 12:
 		g.spawn_unit(0, "villager", g.town_centre(0).pos)
 	var v0 := g.villager_count(0)
 	_run(g, 60.0)
-	check(tower.garrison_alive() == 2, "watchtower fills 2 slots")
+	check(tower.garrison_alive() == 3, "watchtower fills 3 slots")
 	check(g.villager_count(0) < v0, "garrison fighters come out of the villagers")
 	check(g.villager_count(0) >= Data.MIN_VILLAGERS, "never drains villagers below the minimum")
 
@@ -274,19 +276,19 @@ func test_shooting_kills_and_events() -> void:
 func test_refill_timer_and_food_gate() -> void:
 	var g := _g()
 	var tower := _done(g, 0, "watchtower", _spot(g, "watchtower"))
-	for i in 6:
+	for i in 12:
 		g.spawn_unit(0, "villager", g.town_centre(0).pos)
 	_run(g, 40.0)
-	check(tower.garrison_alive() == 2, "tower garrisoned")
+	check(tower.garrison_alive() == 3, "tower garrisoned")
 	var uid: int = tower.garrison[0]
 	g.units[uid].hp = 0.0
 	g._dead.append(uid)
 	g._finish_dead()
-	check(tower.garrison_alive() == 1, "slot opens on death")
+	check(tower.garrison_alive() == 2, "slot opens on death")
 	_run(g, 10.0)
-	check(tower.garrison_alive() == 1, "not refilled before the timer")
+	check(tower.garrison_alive() == 2, "not refilled before the timer")
 	_run(g, 14.0)
-	check(tower.garrison_alive() == 2, "refilled one at a time after the timer")
+	check(tower.garrison_alive() == 3, "refilled one at a time after the timer")
 	# no food surplus: no refill
 	uid = tower.garrison[1]
 	g.units[uid].hp = 0.0
@@ -301,7 +303,7 @@ func test_refill_timer_and_food_gate() -> void:
 	g._pop_progress[0] = 0.0
 	for i in 60:
 		g._update_garrisons(1.0)
-	check(tower.garrison_alive() == 1, "no refill without food surplus")
+	check(tower.garrison_alive() == 2, "no refill without food surplus")
 
 
 func test_tc_needs_defenders_dead_and_wins() -> void:
@@ -415,6 +417,74 @@ func test_healer_heals() -> void:
 	a.hp = 10.0
 	_run(g, 6.0)
 	check(a.hp > 10.0, "healer heals nearby fighters")
+
+
+func _workers_on(g: Game, id: int) -> int:
+	var n := 0
+	for u: Game.Unit in g.units.values():
+		if u.job == id:
+			n += 1
+	return n
+
+
+func test_priority_staffs_first() -> void:
+	var g := _g()
+	var a := _done(g, 0, "lumber_camp", _spot(g, "lumber_camp"))
+	var b := _done(g, 0, "lumber_camp", _spot(g, "lumber_camp", 1, 200.0))
+	g._assign_workers(0)
+	check(_workers_on(g, a.id) >= _workers_on(g, b.id), "without priority the older camp fills first")
+	g.set_priority(0, b.id, true)
+	check(_workers_on(g, b.id) > 0 and _workers_on(g, a.id) == 0, "a prioritised camp is staffed before the other camp")
+
+
+func test_stand_down_returns_fighters() -> void:
+	var g := _g()
+	var tower := _done(g, 0, "watchtower", _spot(g, "watchtower"))
+	for i in 12:
+		g.spawn_unit(0, "villager", g.town_centre(0).pos)
+	_run(g, 40.0)
+	check(tower.garrison_alive() == 3, "garrisoned before standing down")
+	var vil := g.villager_count(0)
+	g.set_stand_down(0, tower.id, true)
+	check(tower.garrison_alive() == 0 and g.villager_count(0) == vil + 3, "stand down turns fighters back into villagers")
+	_run(g, 60.0)
+	check(tower.garrison_alive() == 0, "a stood-down garrison does not recruit")
+	g.set_stand_down(0, tower.id, false)
+	_run(g, 40.0)
+	check(tower.garrison_alive() > 0, "recruiting resumes after the garrison is re-enabled")
+
+
+func test_econ_upgrades() -> void:
+	var g := _g()
+	var house := _done(g, 0, "house", _spot(g, "house"))
+	var h0 := g.housing(0)
+	g.tokens[0] = 5.0
+	check(g.can_upgrade(0, house.id) == "", "houses can be upgraded")
+	g.upgrade(0, house.id)
+	check(g.housing(0) == h0 + 4, "house level 2 houses 50% more (8 -> 12)")
+	var camp := _done(g, 0, "lumber_camp", _spot(g, "lumber_camp"))
+	camp.workers = Data.WORKERS_PER_BUILDING
+	g._update_efficiencies(0)
+	var p1 := g.wood_prod(0)
+	g.upgrade(0, camp.id)
+	camp.workers = Data.WORKERS_PER_BUILDING
+	g._update_efficiencies(0)
+	check(g.wood_prod(0) > p1 + 0.3, "camp level 2 produces more wood")
+
+
+func test_regen_out_of_combat() -> void:
+	var g := _g()
+	var tower := _done(g, 0, "watchtower", _spot(g, "watchtower"))
+	for i in 12:
+		g.spawn_unit(0, "villager", g.town_centre(0).pos)
+	_run(g, 40.0)
+	var f: Game.Unit = g.units[tower.garrison[0]]
+	f.hp = f.max_hp * 0.5
+	f.last_hit = g.time
+	_run(g, 3.0)
+	check(f.hp <= f.max_hp * 0.5 + 0.001, "no regen right after being hit")
+	_run(g, 20.0)
+	check(f.hp > f.max_hp * 0.8, "fighters regain hp when out of combat")
 
 
 func test_autoplay() -> void:
