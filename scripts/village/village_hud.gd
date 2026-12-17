@@ -12,6 +12,10 @@ const Data = preload("res://sim/village/village_data.gd")
 const VillageGame = preload("res://sim/village/village_game.gd")
 const Art = preload("res://scripts/village/village_art.gd")
 
+const SHORT_NAMES := {
+	"lumber_camp": "Lumber", "berry_hut": "Berries", "watchtower": "Tower", "war_camp": "War Camp",
+	"archery_range": "Archery",
+}
 const FONT_PATH := "res://assets/village/fonts/Kenney_Future_Narrow.ttf"
 const PLAYER := 0
 const TEXT := Color("f3e9d2")
@@ -94,7 +98,9 @@ var _over_label: Label
 func _init() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_font = load(FONT_PATH)
+	var ff := FontFile.new()  # from disk: works without the import cache
+	ff.data = FileAccess.get_file_as_bytes(FONT_PATH)
+	_font = ff
 	var th := Theme.new()
 	th.default_font = _font
 	th.default_font_size = 16
@@ -216,12 +222,9 @@ func _style_button(b: Button, active: bool = false) -> void:
 
 func _build_top_bar() -> void:
 	var p := _panel()
-	p.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	p.offset_left = 6
-	p.offset_right = -6
-	p.offset_top = 6
+	p.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE, Control.PRESET_MODE_MINSIZE, 6)
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 22)
+	row.add_theme_constant_override("separation", 14)
 	p.add_child(row)
 	var tok := HBoxContainer.new()
 	tok.add_theme_constant_override("separation", 8)
@@ -233,14 +236,14 @@ func _build_top_bar() -> void:
 	_meter.min_value = 0.0
 	_meter.max_value = 1.0
 	_meter.show_percentage = false
-	_meter.custom_minimum_size = Vector2(220, 22)
+	_meter.custom_minimum_size = Vector2(110, 22)
 	_meter.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	_meter.add_theme_stylebox_override("background", _button_style(Color(0, 0, 0, 0.6), Color(0.4, 0.3, 0.15)))
 	_meter.add_theme_stylebox_override("fill", _button_style(Color("d9a441"), Color("d9a441")))
 	tok.add_child(_meter)
-	_wood_label = _label(row, "", 16)
-	_food_label = _label(row, "", 16)
-	_people_label = _label(row, "", 16)
+	_wood_label = _label(row, "", 14)
+	_food_label = _label(row, "", 14)
+	_people_label = _label(row, "", 14)
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -270,10 +273,7 @@ func _palette_order() -> Array[String]:
 
 func _build_palette() -> void:
 	var p := _panel()
-	p.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	p.offset_left = 6
-	p.offset_right = -6
-	p.offset_bottom = -6
+	p.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE, Control.PRESET_MODE_MINSIZE, 6)
 	p.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 12)
@@ -298,7 +298,7 @@ func _build_palette() -> void:
 			b.add_theme_constant_override("icon_max_width", 30)
 			b.add_theme_font_size_override("font_size", 12)
 			var key := "" if hotkey > 9 else "%d " % hotkey
-			b.text = "%s%s\n%s" % [key, d["name"], _cost_text(float(d["cost"]))]
+			b.text = "%s%s\n%s" % [key, SHORT_NAMES.get(t, d["name"]), _cost_text(float(d["cost"]))]
 			b.autowrap_mode = TextServer.AUTOWRAP_OFF
 			b.clip_text = true
 			b.custom_minimum_size = Vector2(80, 66)
@@ -310,10 +310,9 @@ func _build_palette() -> void:
 			_buttons[t] = b
 			hotkey += 1
 	_hover_panel = _panel(0.88)
-	_hover_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_hover_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER_BOTTOM, Control.PRESET_MODE_MINSIZE, 112)
 	_hover_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	_hover_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_hover_panel.offset_bottom = -112
 	_hover_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hover_panel.visible = false
 	_hover_label = _label(_hover_panel, "", 15)
@@ -335,9 +334,8 @@ func _build_army_panel() -> void:
 
 func _build_selected_panel() -> void:
 	_sel_panel = _panel(0.8)
-	_sel_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_sel_panel.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT, Control.PRESET_MODE_MINSIZE, 6)
 	_sel_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
-	_sel_panel.offset_right = -6
 	_sel_panel.offset_top = 64
 	_sel_panel.custom_minimum_size.x = 270
 	_sel_panel.visible = false
@@ -363,16 +361,15 @@ func _build_selected_panel() -> void:
 
 func _build_toast() -> void:
 	_toast = _label(self, "", 22, GOLD)
-	_toast.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_toast.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP, Control.PRESET_MODE_MINSIZE, 90)
 	_toast.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_toast.offset_top = 90
 	_toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_toast.visible = false
 
 
 func _build_game_over() -> void:
 	_over_panel = _panel(0.9)
-	_over_panel.set_anchors_preset(Control.PRESET_CENTER)
+	_over_panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER, Control.PRESET_MODE_MINSIZE)
 	_over_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	_over_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	_over_panel.visible = false

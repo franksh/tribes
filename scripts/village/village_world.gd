@@ -273,7 +273,7 @@ func _draw_units() -> void:
 			bob = absf(sin(_clock * 12.0 + u.id * 1.7)) * 3.0
 		elif u.state == "work" or u.state == "build":
 			bob = sin(_clock * 8.0 + u.id) * 1.5
-		var s := 72.0 if role == "rider" else 60.0
+		var s := 92.0 if role == "rider" else 80.0
 		var feet: Vector2 = u.pos + Vector2(0, -bob)
 		draw_circle(u.pos + Vector2(0, 1), 8.0, Color(0, 0, 0, 0.22))
 		# the 128px frame has its feet near (64, 88)

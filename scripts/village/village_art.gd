@@ -67,6 +67,24 @@ const ROLE_TILES := {
 static var _cache := {}
 
 
+## Loads PNGs straight from disk so the game works without Godot's import cache
+## (a fresh checkout has no .godot/imported until the editor or `godot --import` has run).
+## Revisit if we ever export a build.
+static func _load(path: String) -> Texture2D:
+	if _cache.has(path):
+		return _cache[path]
+	var tex: Texture2D = null
+	var img := Image.load_from_file(ProjectSettings.globalize_path(path))
+	if img != null:
+		tex = ImageTexture.create_from_image(img)
+	_cache[path] = tex
+	return tex
+
+
+static func sheet() -> Texture2D:
+	return _load(SHEET)
+
+
 static func roles() -> Array:
 	var r: Array = []
 	r.append_array(UNITS.keys())
@@ -101,12 +119,12 @@ static func texture(role: String, owner: int = 0) -> Texture2D:
 		var variant: Dictionary = UNIT_SETS[clampi(owner, 0, UNIT_SETS.size() - 1)]
 		if variant.has(role):
 			n = variant[role]
-		tex = load(ROOT + "units/medievalUnit_%s.png" % n)
+		tex = _load(ROOT + "units/medievalUnit_%s.png" % n)
 	elif STRUCTURES.has(role):
-		tex = load(ROOT + "structures/medievalStructure_%s.png" % STRUCTURES[role])
+		tex = _load(ROOT + "structures/medievalStructure_%s.png" % STRUCTURES[role])
 	elif ROLE_TILES.has(role):
 		var at := AtlasTexture.new()
-		at.atlas = load(SHEET)
+		at.atlas = sheet()
 		at.region = Rect2(tile_region(ROLE_TILES[role]))
 		tex = at
 	_cache[key] = tex

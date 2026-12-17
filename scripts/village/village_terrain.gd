@@ -5,7 +5,7 @@ const VillageArt = preload("res://scripts/village/village_art.gd")
 const Data = preload("res://sim/village/village_data.gd")
 
 var map
-var _atlas: Texture2D = load(VillageArt.SHEET)
+var _atlas: Texture2D = VillageArt.sheet()
 
 
 func setup(m) -> void:

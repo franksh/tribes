@@ -8,7 +8,7 @@ const Hud = preload("res://scripts/village/village_hud.gd")
 
 const PAN_SPEED := 900.0
 const ZOOM_STEP := 1.12
-const MIN_ZOOM := 0.35
+const MIN_ZOOM := 0.2
 const MAX_ZOOM := 2.5
 const SNAP := 32.0
 const MAX_SUBSTEP := 0.1
@@ -57,13 +57,9 @@ func start_game(seed_value: int = -1) -> void:
 	speed = 1.0
 	_over_announced = false
 	var ws := Vector2(game.map.width, game.map.height) * float(Data.TILE)
-	camera.limit_left = 0
-	camera.limit_top = 0
-	camera.limit_right = int(ws.x)
-	camera.limit_bottom = int(ws.y)
 	var tc = game.town_centre(0)
 	camera.position = tc.pos if tc != null else ws * 0.5
-	camera.zoom = Vector2.ONE * 0.8
+	camera.zoom = Vector2.ONE
 
 
 # --- Frame loop ---
@@ -123,6 +119,11 @@ func _input(event: InputEvent) -> void:
 			_drag_moved += event.relative.length()
 			camera.position -= event.relative / camera.zoom.x
 			_clamp_camera()
+	elif event is InputEventMagnifyGesture and not over_ui:
+		_zoom(event.factor)
+	elif event is InputEventPanGesture and not over_ui:
+		# trackpad two-finger scroll zooms (up = in), like the mouse wheel
+		_zoom(pow(ZOOM_STEP, -event.delta.y * 2.0))
 	elif event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event
 		if mb.pressed and (mb.button_index == MOUSE_BUTTON_WHEEL_UP or mb.button_index == MOUSE_BUTTON_WHEEL_DOWN):
